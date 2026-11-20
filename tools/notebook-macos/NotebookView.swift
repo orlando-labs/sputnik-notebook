@@ -67,6 +67,14 @@ struct NotebookView: View {
         } message: {
             Text(model.error ?? "")
         }
+        .alert("Missing Packages", isPresented: $model.showMissingPackages) {
+            Button("Resolve Dependencies…") { model.showDependencies = true }
+                .keyboardShortcut(.defaultAction)
+            Button("Not Now", role: .cancel) {}
+        } message: {
+            Text("Install the following packages on \(model.remote.serverName) before running this notebook.\n\n" +
+                 model.remote.missingPackages.joined(separator: "\n"))
+        }
         .confirmationDialog(
             "Delete this cell?",
             isPresented: Binding(

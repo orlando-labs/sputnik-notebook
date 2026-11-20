@@ -643,6 +643,10 @@ final class NotebookModel: ObservableObject {
             self.worker.setExternal(enabled, document: self.documentIdentity)
         }
         remote.onChange = { [weak self] in self?.remoteChanged() }
+        remote.onMissingPackages = { [weak self] in
+            guard let self, !self.showDependencies else { return }
+            self.showMissingPackages = true
+        }
         remote.onResultReset = { [weak self] sheet in self?.discardResults(in: "sheet:" + sheet) }
         remote.focusedSheet = { [weak self] in
             guard let tab = self?.focusedSheet else { return nil }
@@ -745,6 +749,10 @@ final class NotebookModel: ObservableObject {
         }
     }
     private func remoteChanged() {
+        if remote.hasMissingPackages != hadMissingPackages {
+            hadMissingPackages = remote.hasMissingPackages
+            showMissingPackages = hadMissingPackages && !showDependencies
+        }
         if remote.isSelected {
             periodicTimer?.invalidate(); periodicTimer = nil
             for key in periodicStates.keys { periodicStates[key]?.pause() }
@@ -1115,7 +1123,8 @@ final class NotebookModel: ObservableObject {
         }
         if remote.isSelected {
             return ["preparing": "Preparing worker", "running": "Running", "draining": "Waiting for child tasks",
-                    "stopping": "Stopping…", "terminating": "Terminating worker…"][currentRemoteRun?.state ?? ""] ?? "Ready"
+                    "stopping": "Stopping…", "terminating": "Terminating worker…"][currentRemoteRun?.state ?? ""]
+                ?? remoteReadinessLabel
         }
         switch executionPhase {
         case 1: return "Preparing worker"
@@ -1125,6 +1134,11 @@ final class NotebookModel: ObservableObject {
         case 5: return "Terminating worker…"
         default: return "Ready"
         }
+    }
+    private var remoteReadinessLabel: String {
+        if remote.remoteCoreUpdateMessage != nil { return "Update required" }
+        if remote.hasMissingPackages { return "Dependencies required" }
+        return "Ready"
     }
     func stopExecution(force: Bool = false, tab target: NotebookTab? = nil) {
         for key in pendingRunHistory.keys { pendingRunHistory[key]?.cancelled = true }
@@ -1220,6 +1234,8 @@ final class NotebookModel: ObservableObject {
     var requestDependency: (() -> Void)?
     var requestSettings: ((String) -> Void)?
     @Published var showDependencies = false
+    @Published var showMissingPackages = false
+    private var hadMissingPackages = false
 
     func canRun(_ tab: NotebookTab, cell: NotebookCell? = nil) -> Bool {
         guard !busy, !dependencyOperationActive, !boardEditorOpen,
@@ -1229,7 +1245,7 @@ final class NotebookModel: ObservableObject {
                 $0["sheet_id"] as? String == String(tab.id.dropFirst(6)) && $0["iteration_running"] as? Bool == true
             }) { return false }
             return remote.connected && !remote.busy && !remote.conflict && !remote.hasPending &&
-                !executingCurrentWorker && tab.kind == "sheet"
+                remote.remoteCoreUpdateMessage == nil && !remote.hasMissingPackages && !executingCurrentWorker && tab.kind == "sheet"
         }
         return !executingCurrentWorker && (cell == nil || tab.kind == "module" || !tab.environment_stale)
     }

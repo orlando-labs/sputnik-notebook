@@ -2,7 +2,7 @@ package notebook.core.dependencies
 
 from notebook.core.common import fail, decode, identifier, command_at
 from notebook.core.host import environment_log, package_home, package_link, package_adopt, package_unlink, package_reference?
-from notebook.core.package_index import remember_package, package_requirements_index
+from notebook.core.package_index import remember_package, package_install_identity, package_requirements_index
 
 export Dependencies, installed_packages, notebook_packages
 
@@ -36,14 +36,16 @@ def notebook_packages(home, revision_home):
     scan_packages(home, packages, 0, requirements: requirements)
   package_requirements(revision_home, requirements) if revision_home != home
   package_requirements(home, requirements)
-  installed = packages.map: $it[:name]
+  installed = packages + []
   if not requirements.empty? and revision_home != home and fs.exists?(revision_home):
     metadata = fs.metadata(revision_home)
     if metadata.dir? and not metadata.symlink?:
-      installed += installed_packages(revision_home).map: $it[:name]
+      installed += installed_packages(revision_home)
   requirements.keys.sorted.each |name|:
-    unless installed.include?(name):
-      packages.push!({name: name, display_name: name.split("/").last, version: requirements[name], missing: true})
+    version = requirements[name]
+    available = installed.any? |item|: item[:name] == name and (version == "" or item[:version] == version)
+    unless available:
+      packages.push!({name: name, display_name: name.split("/").last, version: version, missing: true})
   packages
 
 # Read indexes, never evaluate a package or a gemspec while showing inventory.
@@ -76,13 +78,9 @@ def scan_packages(directory, result, depth, requirements: null, relative: ""):
     if metadata.symlink? and not package_reference?(name):
       # A copied book can retain a link into the original machine's store.
       # Use its notebook-relative identity and never read through the link.
-      if requirements != null and [2, 3].include?(depth):
-        parts = member.split("/")
-        # A three-part path is either a scoped legacy reference or an unscoped build.
-        if depth == 2 and parts[1].contains?(".") and "0123456789".contains?(parts[1][0]):
-          remember_package(requirements, parts[0], parts[1])
-        else:
-          remember_package(requirements, parts[0] + "/" + parts[1], parts[2])
+      if requirements != null:
+        identity = package_install_identity(member)
+        remember_package(requirements, identity[:name], identity[:version]) if identity
       next
     if metadata.dir? or metadata.symlink?:
       scan_packages(path, result, depth + 1, requirements: requirements, relative: member)

@@ -16,9 +16,10 @@ struct NotebookPeriodicWorkView: View {
                 if state.enabled {
                     Button("Pause", systemImage: "pause.fill") { model.pausePeriodic(board: board, component: component) }
                 } else {
-                    Button("Start", systemImage: "play.fill") { model.startPeriodic(board: board, component: component) }.disabled(model.busy)
+                    Button("Start", systemImage: "play.fill") { model.startPeriodic(board: board, component: component) }
+                        .disabled(model.busy || model.remote.hasMissingPackages)
                 }
-                Button("Run Once") { model.runPeriodicOnce(board: board, component: component) }.disabled(model.busy)
+                Button("Run Once") { model.runPeriodicOnce(board: board, component: component) }.disabled(model.busy || model.remote.hasMissingPackages)
             }
             if model.remote.isSelected { Text("Server schedule continues when this board or app is closed.").font(.caption).foregroundStyle(NotebookPalette.muted) }
             HStack(spacing: 16) {

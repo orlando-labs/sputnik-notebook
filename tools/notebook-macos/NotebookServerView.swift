@@ -31,12 +31,29 @@ struct NotebookServerBar: View {
                     workerToolbar(compact: true)
                 }
             }
-            if remote.conflict {
+            if let message = remote.remoteCoreUpdateMessage {
+                HStack {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Reconnect") { remote.reconnect() }.disabled(remote.busy)
+                }.foregroundStyle(NotebookPalette.categoryControls)
+                    .accessibilityIdentifier("remote-core-update-required")
+            } else if remote.conflict {
                 HStack {
                     Text("The server has a different revision. Your local edits are retained.").font(.system(size: 11))
                     Spacer()
                     Button("Server copies…") { remote.reloadProjects(); browse = true }
                     Button("Publish local version…") { publish = true }.disabled(remote.busy || !remote.connected)
+                }.foregroundStyle(NotebookPalette.categoryControls)
+            } else if remote.hasMissingPackages {
+                HStack {
+                    Label("Missing packages on \(remote.serverName)", systemImage: "shippingbox")
+                        .help(remote.missingPackages.joined(separator: ", "))
+                    Button("Resolve Dependencies…") { model.showDependencies = true }
+                        .disabled(model.busy || remote.busy || model.dependencyOperationActive)
+                        .accessibilityIdentifier("resolve-server-dependencies")
+                    Spacer()
                 }.foregroundStyle(NotebookPalette.categoryControls)
             }
         }
@@ -103,7 +120,9 @@ struct NotebookServerBar: View {
             }
             if remote.isSelected {
                 if remote.busy { ProgressView().controlSize(.mini) }
-                Text(remote.status).foregroundStyle(.secondary).lineLimit(1).help(remote.status)
+                if remote.remoteCoreUpdateMessage == nil {
+                    Text(remote.status).foregroundStyle(.secondary).lineLimit(1).help(remote.status)
+                }
             }
             Spacer(minLength: 8)
 
@@ -161,7 +180,7 @@ struct NotebookServerBar: View {
 
     @ViewBuilder private var connectionButtons: some View {
         if remote.connected {
-            Button("Sync") { remote.sync() }.disabled(remote.busy || remote.conflict)
+            Button("Sync") { remote.sync() }.disabled(remote.busy || remote.conflict || remote.remoteCoreUpdateMessage != nil)
             Button("Projects…") { remote.reloadProjects(); browse = true }.disabled(remote.busy)
             Button("Disconnect") { remote.detach() }.disabled(remote.busy)
         } else {

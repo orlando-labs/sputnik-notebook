@@ -20,6 +20,25 @@ struct NotebookRemoteFailure: LocalizedError {
     // A gateway timeout/5xx can arrive after the agent committed the command.
     var definitivelyRejected: Bool { (400..<500).contains(status) && ![401, 408, 425, 429].contains(status) }
 }
+private struct NotebookRemoteFormatFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+
+    init?(_ failure: NotebookRemoteFailure, snapshot: String?, server: String) {
+        // Older workers return their version range as a project JSON diagnostic.
+        let prefix = "$.version: version must be "
+        guard failure.status == 400, failure.message.hasPrefix("project JSON error at byte "),
+              let diagnostic = failure.message.components(separatedBy: .newlines).first(where: { $0.hasPrefix(prefix) }),
+              let maximum = diagnostic.dropFirst(prefix.count).split(whereSeparator: { !$0.isNumber }).compactMap({ Int($0) }).max(),
+              let snapshot,
+              let envelope = try? JSONSerialization.jsonObject(with: Data(snapshot.utf8)) as? [String: Any],
+              let document = envelope["document"] as? String,
+              let project = try? JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any],
+              project["format"] as? String == "sputnik-notebook",
+              let required = project["version"] as? Int, required > maximum else { return nil }
+        message = "Remote Core on \(server) supports notebook format up to version \(maximum). This notebook requires version \(required). Update Remote Core on the server and reconnect, or select another execution host."
+    }
+}
 struct NotebookRemotePendingRun: Codable, Equatable {
     let command: String, revision: String, sheet: String, cell: String
     let all: Bool
@@ -164,6 +183,7 @@ final class NotebookRemoteController: ObservableObject {
     @Published private(set) var lastContact: Date? = nil
     @Published private(set) var busy = false
     @Published private(set) var status = "Local"
+    @Published private(set) var remoteCoreUpdateMessage: String?
     @Published private(set) var conflict = false
     @Published private(set) var runs: [NotebookRemoteRun] = []
     @Published private(set) var runtimes: [[String: Any]] = []
@@ -192,16 +212,19 @@ final class NotebookRemoteController: ObservableObject {
     var historyHasMore: Bool { historyNext != nil }
     var acceptedInputVersion: String { cellInputVersion }
     var dependencyOperationActive = false
+    @Published private(set) var missingPackages: [String] = []
     private(set) var frozenRunDocuments: Set<String> = []
     private var cellInputVersion = "0"
     var isSelected: Bool { selected != nil }
     var active: Bool { runs.contains { $0.active } }
     var serverName: String { servers.first { $0.id == selected }?.name ?? "Remote" }
     var projectID: String? { selected.flatMap { document.bindings[$0]?.project } }
+    var hasMissingPackages: Bool { connected && !conflict && remoteCoreUpdateMessage == nil && !missingPackages.isEmpty }
     var hasPending: Bool { selected.flatMap { document.bindings[$0] }.map { $0.pendingUpload != nil || $0.pendingRun != nil || $0.pendingInputs != nil || $0.pendingCommand != nil } ?? false }
-    var canApplyProjectInputs: Bool { connected && !busy && !hasPending && !conflict && !active && supportsProjectInputs }
+    var canApplyProjectInputs: Bool { connected && !busy && !hasPending && !conflict && !active && supportsProjectInputs && remoteCoreUpdateMessage == nil }
     var onChange: (() -> Void)?
     var onError: ((String) -> Void)?
+    var onMissingPackages: (() -> Void)?
     var onExternal: ((Bool) -> Void)?
     var onResultReset: ((String) -> Void)?
     var exportSnapshot: (() async throws -> NotebookRemoteExport)?
@@ -359,6 +382,8 @@ final class NotebookRemoteController: ObservableObject {
         client = nil; connected = false; busy = false; polling = false; pendingEdits = false
         supportsResourcePolicy = false; allowsBookPolicyOverrides = false
         supportsTargetedRestart = false; supportsHistory = false
+        missingPackages = []
+        remoteCoreUpdateMessage = nil
         historyRuns = []; historyRecords = [:]; historyNext = nil; historyLoaded = false; historyBusy = false; historyError = nil
         supportsWorkerGrants = false; supportsBookWorkerGrants = false; supportsCellInputs = false; supportsRunDocument = false; supportsDependencyManagement = false; supportsPackageCatalog = false; frozenRunDocuments = []; cellInputVersion = "0"
         runs = []; runtimes = []; resetEpochs = []; services = []; invocationResults = [:]; invocationStale = [:]; projects = []; completed = []; revisionDocuments = [:]; remoteHead = nil; conflict = false
@@ -458,6 +483,7 @@ final class NotebookRemoteController: ObservableObject {
                     try await synchronize(stamp, force: false)
                 }
                 try await applyResourcePolicy(stamp)
+                await refreshDependencyAvailability(stamp)
                 try check(stamp); busy = false; status = conflict ? "Server revision changed" : "Connected to \(server.name)"
                 startTimer(stamp); onChange?()
             } catch { fail(error, stamp) }
@@ -466,6 +492,12 @@ final class NotebookRemoteController: ObservableObject {
     private func fail(_ error: Error, _ stamp: Int) {
         guard stamp == generation, !(error is CancellationError) else { return }
         busy = false
+        if let failure = error as? NotebookRemoteFormatFailure {
+            status = "Remote Core update required"
+            remoteCoreUpdateMessage = failure.message
+            startTimer(stamp); onChange?()
+            return
+        }
         if let failure = error as? NotebookRemoteFailure, failure.status > 0 && failure.status < 500 && ![401, 408, 425, 429].contains(failure.status) {
             if failure.status == 409 && (failure.message.contains("revision") || failure.message.contains("project deleted")) { conflict = true }
             status = failure.message
@@ -480,7 +512,7 @@ final class NotebookRemoteController: ObservableObject {
             let response: [String: Any]
             do { response = try await client.call(["--command", "receipt", "--project", binding.project, "--command-id", command])["response"] as? [String: Any] ?? [:] }
             catch let error as NotebookRemoteFailure where error.status == 404 {
-                response = try await client.call(["--command", "upload_prepared", "--project", binding.project, "--request-file", try cache(command + ".request.json").path])
+                response = try await uploadPrepared(command, binding: binding, client: client, stamp: stamp)
             }
             try check(stamp)
             guard let revision = response["revision"] as? String else { throw NotebookRemoteFailure(status: 0, message: "Invalid upload receipt.") }
@@ -546,6 +578,22 @@ final class NotebookRemoteController: ObservableObject {
             try check(stamp); binding.pendingCommand = nil; document.bindings[selected] = binding; try save(); cleanCommand(pending.command)
         }
     }
+    @MainActor private func uploadPrepared(_ command: String, binding: NotebookRemoteBinding, client: NotebookRemoteClient, stamp: Int) async throws -> [String: Any] {
+        do {
+            return try await client.call(["--command", "upload_prepared", "--project", binding.project,
+                                          "--request-file", try cache(command + ".request.json").path])
+        } catch let failure as NotebookRemoteFailure {
+            try check(stamp)
+            guard let selected, let rejected = NotebookRemoteFormatFailure(failure, snapshot: binding.pendingExport, server: serverName) else { throw failure }
+            var cleared = binding
+            cleared.pendingUpload = nil; cleared.pendingExport = nil; cleared.pendingSaved = nil
+            document.bindings[selected] = cleared
+            do { try save() }
+            catch { document.bindings[selected] = binding; throw error }
+            cleanCommand(command)
+            throw rejected
+        }
+    }
     @MainActor private func submit(_ pending: NotebookRemotePendingRun, project: String) async throws -> [String: Any] {
         guard let client else { throw NotebookRemoteFailure(status: 0, message: "Not connected.") }
         if let action = pending.action, let board = pending.board, let component = pending.component {
@@ -567,6 +615,7 @@ final class NotebookRemoteController: ObservableObject {
         return try await client.call(["--command", pending.cell == "project" ? "set_inputs" : "set_cell_inputs", "--project", project, "--request-file", request.path])
     }
     func setCellInputs(sheet: String, cell: String, values: [String: String], expectedVersion: String? = nil, completion: @escaping (Bool) -> Void) {
+        if let remoteCoreUpdateMessage { onError?(remoteCoreUpdateMessage); completion(false); return }
         guard !hasPending else { onError?("Reconnect to resolve the pending command before applying more inputs."); completion(false); return }
         guard connected, !busy, !conflict, (cell == "project" ? supportsProjectInputs : supportsCellInputs) else {
             onError?(!supportsCellInputs && connected ? "Update the remote core and worker to apply cell parameters." : "Reconnect and finish synchronization before applying cell parameters.")
@@ -623,7 +672,7 @@ final class NotebookRemoteController: ObservableObject {
         _ = try await client.call(arguments); try check(stamp)
         binding.pendingUpload = command; binding.pendingExport = exported; binding.pendingSaved = snapshotValue.disk
         document.bindings[selected] = binding; try save()
-        let response = try await client.call(["--command", "upload_prepared", "--project", binding.project, "--request-file", request.path])
+        let response = try await uploadPrepared(command, binding: binding, client: client, stamp: stamp)
         try check(stamp)
         guard let revision = response["revision"] as? String else { throw NotebookRemoteFailure(status: 0, message: "Invalid revision response.") }
         binding.revision = revision; binding.exported = exported; binding.saved = snapshotValue.disk
@@ -631,9 +680,13 @@ final class NotebookRemoteController: ObservableObject {
         document.bindings[selected] = binding; remoteHead = revision; conflict = false; recoveryConflict = false; try save()
         cleanCommand(command)
         pendingEdits = dirty != editVersion
+        if revision != current.revision {
+            await refreshDependencyAvailability(stamp)
+            try check(stamp)
+        }
     }
     func sync(publish: Bool = false) {
-        guard connected, !busy else { return }
+        guard connected, !busy, remoteCoreUpdateMessage == nil else { return }
         let stamp = generation, version = dirty; busy = true; onChange?()
         Task { @MainActor in
             do {
@@ -645,7 +698,9 @@ final class NotebookRemoteController: ObservableObject {
                     commands.forEach { cleanCommand($0) }
                 }
                 try await synchronize(stamp, force: true, publish: publish)
-                try await refresh(stamp); try check(stamp); busy = false; status = "Synced to \(serverName)"; onChange?()
+                try await refresh(stamp)
+                await refreshDependencyAvailability(stamp)
+                try check(stamp); busy = false; status = "Synced to \(serverName)"; onChange?()
                 if dirty != version { edited() }
             } catch { fail(error, stamp) }
         }
@@ -670,7 +725,7 @@ final class NotebookRemoteController: ObservableObject {
     }
     func edited() {
         dirty += 1; pendingEdits = true; syncTimer?.invalidate()
-        guard connected, !conflict else { return }
+        guard connected, !conflict, remoteCoreUpdateMessage == nil else { return }
         status = "Local changes waiting to sync"; onChange?()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
             guard let self else { return }
@@ -678,7 +733,7 @@ final class NotebookRemoteController: ObservableObject {
         }
     }
     private func syncChanged() {
-        guard connected, !busy, !conflict else { return }
+        guard connected, !busy, !conflict, remoteCoreUpdateMessage == nil else { return }
         let stamp = generation, version = dirty; busy = true
         Task { @MainActor in
             do { try await synchronize(stamp, force: false); try check(stamp); busy = false; status = "Synced to \(serverName)"; onChange?(); if dirty != version { edited() } }
@@ -686,6 +741,9 @@ final class NotebookRemoteController: ObservableObject {
         }
     }
     func run(sheet: String, cell: String, all: Bool, action: String? = nil, board: String? = nil, component: String? = nil, operation: String? = nil, completion: @escaping (Bool) -> Void) {
+        if let remoteCoreUpdateMessage { onError?(remoteCoreUpdateMessage); completion(false); return }
+        let startsWork = operation != "pause" && operation != "clear"
+        if startsWork && hasMissingPackages { onMissingPackages?(); completion(false); return }
         if connected && !supportsResourcePolicy,
            (resourcePolicy != nil && resourcePolicy != .appDefaults || bookResourcePolicy != .init()) {
             onError?("Update the remote core to apply this notebook's resource limits before running."); completion(false); return
@@ -696,6 +754,10 @@ final class NotebookRemoteController: ObservableObject {
         Task { @MainActor in
             do {
                 try await synchronize(stamp, force: true)
+                if startsWork && hasMissingPackages {
+                    busy = false; onChange?(); onMissingPackages?(); completion(false)
+                    return
+                }
                 try await applyResourcePolicy(stamp)
                 guard let selected, var binding = document.bindings[selected], let revision = binding.revision else { throw CancellationError() }
                 let pending = NotebookRemotePendingRun(command: UUID().uuidString.lowercased(), revision: revision, sheet: sheet, cell: cell, all: all, action: action, board: board, component: component, operation: operation)
@@ -898,6 +960,20 @@ final class NotebookRemoteController: ObservableObject {
         try await refresh(stamp); try check(stamp)
         status = "Notebook permissions updated · Applies to current and future sheets"
     }
+    @MainActor private func refreshDependencyAvailability(_ stamp: Int) async {
+        guard stamp == generation, supportsDependencyManagement, !conflict, let client, let projectID else { return }
+        // A failed inventory request does not invalidate the connection.
+        if let value = try? await client.call(["--command", "dependencies", "--project", projectID]), stamp == generation {
+            updateDependencyAvailability(value)
+        }
+    }
+    private func updateDependencyAvailability(_ value: [String: Any]) {
+        guard let packages = value["packages"] as? [[String: Any]] else { return }
+        missingPackages = packages.compactMap { package in
+            guard package["missing"] as? Bool == true else { return nil }
+            return package["name"] as? String
+        }
+    }
     @MainActor func dependencyRequest(_ command: String, body: [String: Any]? = nil, operation: String? = nil, synchronizeFiles: Bool = false) async throws -> [String: Any] {
         guard connected, !busy, supportsDependencyManagement, let client, let projectID else {
             throw NotebookFailure(message: "Connect to a core with dependency management support.")
@@ -917,6 +993,7 @@ final class NotebookRemoteController: ObservableObject {
             arguments += ["--request-file", file.path]
         }
         let result = try await client.call(arguments); try check(stamp)
+        if command == "dependencies" { updateDependencyAvailability(result) }
         if command == "change_dependency" {
             for runtime in runtimes { if let sheet = runtime["sheet_id"] as? String { onResultReset?(sheet) } }
         }

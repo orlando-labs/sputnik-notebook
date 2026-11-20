@@ -759,7 +759,7 @@ raise ValueError("zero-width progress") unless r"(?:|a)".scan("a").length == 3
                 "--directory", str(source), "--request-file", str(output), "--token-file", str(self.root / "token")], text=True, capture_output=True, timeout=20)
         prepared = prepare()
         self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
-        self.assertEqual(set(json.loads(output.read_text())["files"]), {"vendor/cache/probe.gem", ".bundle/config", "packages/source/library.s"})
+        self.assertEqual(set(json.loads(output.read_text())["files"]), {"vendor/cache/probe.gem", ".bundle/config", "packages/source/library.s", "packages/dependencies.index"})
         outside = self.directory / (self.project + "-outside")
         (outside / "cache").mkdir(parents=True)
         (outside / "cache/foreign.gem").write_text("must not be uploaded")

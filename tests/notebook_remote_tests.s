@@ -208,6 +208,54 @@ def cancellation(h):
   check(h.request("POST", "/v1/projects/" + project + "/runs", {command_id: "resurrect", revision: saved[:revision], sheet_id: "main", cell_id: "1"})[0] == 409, "deleted owner cannot be reused")
   print "PASS cancellation: stale epoch, cooperative stop, force stop and owner retirement"
 
+def portable_packages(h):
+  project = "portable-packages"
+  book = h.directory + "/portable.sputnikbook"
+  version = book + "/packages/test/editor-probe/1.0.0"
+  source = book + "/packages/authored"
+  foreign = h.directory + "/other-machine-package"
+  fs.mkdir_p(version)
+  fs.mkdir_p(source)
+  fs.mkdir_p(foreign)
+  fs.atomic_write_text(foreign + "/native-library", "machine-specific bytes")
+  fs.atomic_write_text(source + "/library.s", "package library\n")
+  fs.atomic_write_text(book + "/project.json", Json.generate(document("from editor_probe import answer\nanswer()\n")))
+  fs.atomic_write_text(book + "/packages/imports.index", "test/editor-probe\teditor_probe\ttest.editor_probe\n")
+  system.command("/bin/ln", "-s", foreign, version + "/macos-aarch64-prebuilt-runtime").run()
+  system.command("/bin/ln", "-s", foreign + "/missing", version + "/source").run()
+  request = h.directory + "/portable-request.json"
+  cli = ["--mode", "cli", "--url", "http://127.0.0.1:" + h.port.to_str, "--token-file", h.root + "/token",
+    "--project", project, "--directory", book, "--request-file", request]
+  system.command(h.args[:core], *cli, "--command", "prepare").capture(timeout: 20.0)
+  files = Json.parse(fs.read_text(request))[:files]
+  equal(files.keys.sorted, ["packages/authored/library.s", "packages/dependencies.index", "packages/imports.index"],
+    "prepared snapshot carries dependency inputs and excludes host builds")
+  check(files["packages/dependencies.index"] == Base64.encode("test/editor-probe\t1.0.0\n".bytes), "retain name and version across linked variants")
+  check(not fs.exists?(book + "/packages/dependencies.index"), "preparing leaves the source book untouched")
+  system.command("/bin/ln", "-s", foreign + "/native-library", source + "/outside.s").run()
+  rejected = system.command(h.args[:core], *cli, "--command", "prepare", "--json-errors").capture(timeout: 20.0)
+  error = Json.parse(rejected.stdout.to_str)[:remote_error]
+  check(error[:status] == 400 and error[:message].contains?("packages/authored/outside.s"), "reject an authored symlink under packages")
+  saved = Json.parse(system.command(h.args[:core], *cli, "--command", "upload_prepared").capture(timeout: 20.0).stdout.to_str)
+  route = "/v1/projects/" + project + "/dependencies"
+  missing = h.call("GET", route)[:packages]
+  check(missing.count == 1 and missing[0][:missing] and missing[0][:name] == "test/editor-probe" and missing[0][:version] == "1.0.0",
+    "the target server returns the missing release")
+  builds = h.call("POST", "/v1/projects/" + project + "/package-catalog", {query: "variants", source: "test/editor-probe@1.0.0"})
+  check(builds[:recommended_variant] == "source", "the server resolves its own build for the release")
+  job = h.call("POST", route, {command_id: "resolve-package", action: "install_sputnik", source: "test/editor-probe",
+    version: "1.0.0", variant: builds[:recommended_variant]})
+  terminal = eventually:
+    value = h.call("GET", route + "/" + job[:id])
+    value unless ["queued", "running"].include?(value[:state])
+  check(terminal[:state] == "succeeded", Json.generate(terminal))
+  installed = h.call("GET", route)[:packages]
+  check(installed.count == 1 and not installed[0][?:missing] and installed[0][:variant] == "source", "resolved build satisfies the dependency")
+  done = h.wait_run(h.start(project, saved[:revision])[:run_id])
+  check(done[:state] == "succeeded" and done[:result][:cells][0][:result] == "42", Json.generate(done))
+  h.delete(project)
+  print "PASS portable packages: snapshot, target resolution, installation and execution"
+
 def dependencies(h, fixture):
   project = "packages"
   saved = h.upload(project, document("from editor_probe import answer\nanswer()\n"))
@@ -472,6 +520,7 @@ def main():
           execution(h)
           cancellation(h)
           dependencies(h, fixture)
+          portable_packages(h)
           grants(h)
           book_grants(h)
           inputs(h)

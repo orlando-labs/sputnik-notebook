@@ -1,5 +1,7 @@
 package notebook.core.common
 
+from notebook.core.package_index import package_install_identity, package_requirements_index
+
 export APIError, fail, identifier, decode, canonical, digest, terminal?, project_files, command_at
 
 class APIError < Exception:
@@ -39,31 +41,45 @@ def digest(value): Digest.sha256(Json.generate(canonical(value)).bytes).hex
 
 def terminal?(state): ["succeeded", "failed", "cancelled", "force-stopped", "interrupted"].include?(state)
 
-# The caller traverses on Sputnik. Symlinks are rejected before following them.
+# A snapshot carries package identities while the execution host supplies builds.
 def project_files(directory):
   files = {}
-  collect_files(directory, "", files)
+  requirements = []
+  collect_files(directory, "", files, requirements)
+  unless requirements.empty?:
+    path = "packages/dependencies.index"
+    existing = if files[?path] then Base64.decode(files[path]).to_str else ""
+    contents = package_requirements_index(requirements, existing: existing, prefer_existing: true)
+    fail(413, "too many project members") if not files[?path] and files.count >= 2048
+    files[path] = Base64.encode(contents.bytes)
   cache = directory + "/vendor/cache"
   if fs.exists?(cache):
     fail(400, "refusing symlink gem cache") if fs.metadata(directory + "/vendor").symlink? or fs.metadata(cache).symlink?
-    collect_files(directory, "vendor/cache/", files) if fs.dir?(cache)
+    collect_files(directory, "vendor/cache/", files, requirements) if fs.dir?(cache)
   config = directory + "/.bundle/config"
   if fs.exists?(config):
     fail(400, "refusing symlink bundle configuration") if fs.metadata(directory + "/.bundle").symlink? or fs.metadata(config).symlink?
     files[".bundle/config"] = Base64.encode(fs.read_bytes(config, limit: 1048576))
   files
 
-def collect_files(root, prefix, files):
-  fs.entries(root + "/" + prefix).filter |path|:
-    not path.basename.starts_with?(".") and not (prefix == "" and ["venv", "vendor"].include?(path.basename))
-  .each |path|:
+def collect_files(root, prefix, files, requirements):
+  paths = fs.entries(root + "/" + prefix).map: $it.to_str
+  paths.sorted.each |entry|:
+    path = fs.Path(entry)
     name = path.basename
+    next if name.starts_with?(".") or (prefix == "" and ["venv", "vendor"].include?(name))
     relative = prefix + name
     info = fs.metadata(path)
-    fail(400, "refusing symlink project member: " + relative) if info.symlink?
+    identity = if prefix.starts_with?("packages/") then package_install_identity(relative[9..]) else null
+    if info.symlink?:
+      fail(400, "refusing symlink project member: " + relative) unless identity
+      requirements.push!(identity)
+      next
     if info.dir?:
       installed = prefix.starts_with?("packages/") and fs.exists?(path.to_str + "/modules.index") and (fs.exists?(path.to_str + "/manifest.json") or fs.exists?(path.to_str + "/sputnik.build.json"))
-      collect_files(root, relative + "/", files) unless installed
+      if installed:
+        requirements.push!(identity) if identity
+      else: collect_files(root, relative + "/", files, requirements)
     elif info.file? and relative != "project.json":
       fail(413, "too many project members") if files.count >= 2048
       files[relative] = Base64.encode(fs.read_bytes(path, limit: 16777216))

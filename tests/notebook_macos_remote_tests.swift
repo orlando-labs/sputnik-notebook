@@ -33,6 +33,116 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         model.editSource(source, cell: cell, tab: tab)
     }
     @MainActor private static func result(_ model: NotebookModel) -> String? { model.activeTab?.cells.first?.result }
+    @MainActor private static func testMissingPackages(_ model: NotebookModel, server: NotebookServer, root: URL) async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 840), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: NotebookView(model: model))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        model.remote.choose(server.id)
+        try await wait("missing packages modal") { window.attachedSheet != nil && model.showMissingPackages && !model.remote.busy }
+        try check(model.remote.missingPackages == ["resolution-fixture"] && model.executionLabel == "Dependencies required",
+                  "report the missing package on the selected server")
+        try check(model.activeTab.map { !model.canRun($0) } == true, "disable Run while packages are missing")
+        let blocked = await withCheckedContinuation { continuation in
+            model.remote.run(sheet: "main", cell: "1", all: true) { continuation.resume(returning: $0) }
+        }
+        try check(!blocked && model.remote.runs.isEmpty && !model.remote.hasPending, "block Run before sending a command")
+
+        func resolveButton(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == "Resolve Dependencies…" { return button }
+            return view.subviews.lazy.compactMap { resolveButton(in: $0) }.first
+        }
+        guard let alert = window.attachedSheet, let content = alert.contentView, let resolve = resolveButton(in: content) else {
+            throw RemoteTestError(message: "missing package modal has no Resolve Dependencies button")
+        }
+        resolve.performClick(nil)
+        try await wait("dependencies editor after Resolve") {
+            model.showDependencies && !model.showMissingPackages && window.attachedSheet.map { $0 !== alert } == true
+        }
+        model.showDependencies = false
+        try await wait("dependencies editor closed") { window.attachedSheet == nil && !model.remote.busy }
+
+        let source = root.appendingPathComponent("resolution-fixture")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("name: resolution-fixture\nversion: \"1.0.0\"\nfiles: [probe.s]\nmodule_names: {probe.s: resolution_fixture}\n".utf8)
+            .write(to: source.appendingPathComponent("sputnik.build.yaml"))
+        try Data("package resolution_fixture\nexport answer\ndef answer(): 42\n".utf8).write(to: source.appendingPathComponent("probe.s"))
+        let controller = NotebookDependencyController(model: model)
+        await controller.load()
+        controller.chooseLocalPackage(source.path)
+        controller.packageScope = "local"
+        await controller.inspectLocalPackageGrants()
+        await controller.installPackage()
+        try check(controller.error == nil, controller.error ?? "install the missing package")
+        try check(model.remote.missingPackages.isEmpty && !model.showMissingPackages && model.activeTab.map { model.canRun($0) } == true,
+                  "installation clears the blocker and enables Run")
+        print("PASS missing packages modal, Resolve action, blocked Run and recovery after installation")
+    }
+    @MainActor private static func testOutdatedCore(root: URL, core: String, worker: String, endpoint: String, secret: String) async throws {
+        let directory = root.appendingPathComponent("outdated-core")
+        let book = directory.appendingPathComponent("Transfers.sputnikbook")
+        let manifest = book.appendingPathComponent("project.json")
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
+        let source = #"{"format":"sputnik-notebook","version":5,"title":"Transfers","active_sheet":"main","sheets":[{"id":"main","title":"Main","cells":[{"id":"1","kind":"code","mode":"manual","source":"42\n"}]}],"modules":[],"auto_imports":[],"inputs":[],"boards":[],"dependencies":[]}"#
+        try Data(source.utf8).write(to: manifest)
+        let wrapper = directory.appendingPathComponent("client")
+        let reject = directory.appendingPathComponent("old-core")
+        let lostReply = directory.appendingPathComponent("lose-next-reply")
+        FileManager.default.createFile(atPath: reject.path, contents: Data())
+        try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("core").path, withDestinationPath: core)
+        let script = #"""
+            #!/bin/sh
+            directory=${0%/*}
+            previous=
+            for arg do
+                if [ "$previous" = --command ] && [ "$arg" = upload_prepared ]; then
+                    if [ -f "$directory/lose-next-reply" ]; then
+                        rm "$directory/lose-next-reply"
+                        exit 74
+                    fi
+                    if [ -f "$directory/old-core" ]; then
+                        printf '%s\n' '{"remote_error":{"status":400,"message":"project JSON error at byte 47:\n$.version: version must be 1, 2, 3 or 4"}}'
+                        exit 0
+                    fi
+                fi
+                previous=$arg
+            done
+            exec "$directory/core" "$@"
+            """#
+        try Data(script.utf8).write(to: wrapper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+        let model = NotebookModel(workerExecutable: worker, remoteExecutable: wrapper.path,
+                                  remoteStorage: directory.appendingPathComponent("settings"))
+        try await open(model, book)
+        var server = NotebookServer(); server.name = "Old GPU"; server.ssh = false; server.url = endpoint
+        try model.remote.addServer(server, token: secret)
+        model.remote.choose(server.id)
+        try await wait("legacy format notice") { model.remote.remoteCoreUpdateMessage != nil && !model.remote.busy }
+        let message = model.remote.remoteCoreUpdateMessage ?? ""
+        try check(message.contains("Old GPU") && message.contains("version 4") && message.contains("version 5") && message.contains("Update Remote Core"),
+                  "tell the user which server and versions require an update")
+        try check(model.error == nil && !model.remote.hasPending && model.canEdit &&
+                  model.executionLabel == "Update required" && model.activeTab.map { !model.canRun($0) } == true,
+                  "show a recoverable notice, clear rejected upload and keep editing available")
+        try edit(model, "40 + 2\n")
+        FileManager.default.createFile(atPath: lostReply.path, contents: Data())
+        model.remote.reconnect()
+        try await wait("pending upload from an uncertain reply") { model.remote.hasPending && !model.remote.busy }
+        model.clearError()
+        model.remote.reconnect()
+        try await wait("legacy format notice while recovering a pending upload") { model.remote.remoteCoreUpdateMessage != nil && !model.remote.busy }
+        try check(!model.remote.hasPending && model.error == nil, "definitive format rejection clears the recovered upload ticket")
+        try FileManager.default.removeItem(at: reject)
+        model.remote.reconnect()
+        try await wait("reconnect after the Core update") { model.remote.connected && !model.remote.busy && model.remote.remoteCoreUpdateMessage == nil }
+        try await perform(model, "run")
+        try await wait("run the preserved draft on the updated Core") { result(model) == "42" }
+        let saved = try String(contentsOf: manifest)
+        try check(model.activeTab?.cells.first?.source == "40 + 2\n" && saved == source,
+                  "retry preserves the draft and the original book format")
+        await close(model)
+        print("PASS outdated Core notice, rejected upload recovery and reconnect after update")
+    }
     @MainActor static func main() async {
         NSApplication.shared.setActivationPolicy(.accessory)
         let root = URL(fileURLWithPath: option("--root")), core = option("--core"), worker = option("--worker")
@@ -58,6 +168,9 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
             try check(result(model) == "not evaluated", "opening is inert")
             let ssh = CommandLine.arguments.contains("--ssh-live")
             if !ssh {
+                let package = project.appendingPathComponent("packages/resolution-fixture/1.0.0/macos-aarch64-prebuilt-runtime")
+                try FileManager.default.createDirectory(at: package.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.createSymbolicLink(at: package, withDestinationURL: root.appendingPathComponent("missing-package-store"))
                 appPolicy.run_count = 5
                 model.setAppResourcePolicy(appPolicy)
                 let saved = await withCheckedContinuation { continuation in
@@ -68,8 +181,10 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
             var server = NotebookServer(); server.name = ssh ? "Orlando GPU" : "Test GPU"; server.ssh = ssh
             if !ssh { server.url = option("--url") }
             let secret = ssh ? "" : try String(contentsOfFile: option("--token")).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ssh { try await testOutdatedCore(root: root, core: core, worker: worker, endpoint: server.url, secret: secret) }
             try model.remote.addServer(server, token: secret)
-            model.remote.choose(server.id)
+            if ssh { model.remote.choose(server.id) }
+            else { try await testMissingPackages(model, server: server, root: root) }
             try await wait("initial connection: \(model.error ?? "")") { model.remote.connected && !model.remote.busy && model.remote.projectID != nil }
             try check(!model.remote.conflict && model.error == nil, model.error ?? "unexpected conflict")
             try check(result(model) == "not evaluated", "connecting never evaluates cells")

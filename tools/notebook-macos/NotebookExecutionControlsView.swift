@@ -17,10 +17,10 @@ struct NotebookExecutionControlsView: View {
             let state = model.targetStatus(board: board, component: component, tab: tab)
             Label(state.title, systemImage: state.symbol).font(.callout)
             HStack {
-                Button("Run", systemImage: "play.fill", action: run).disabled(model.busy || !available)
+                Button("Run", systemImage: "play.fill", action: run).disabled(model.busy || !available || model.remote.hasMissingPackages)
                 if kind == "service", let target {
                     Button("Pause", systemImage: "pause.fill") { model.pausePeriodic(board: board, component: target) }
-                    Button("Start") { model.startPeriodic(board: board, component: target) }.disabled(model.busy)
+                    Button("Start") { model.startPeriodic(board: board, component: target) }.disabled(model.busy || model.remote.hasMissingPackages)
                 }
                 Button("Stop", systemImage: "stop.fill") { model.stopTarget(board: board, component: component, tab: tab) }.disabled(!active || !canStop)
             }
@@ -60,7 +60,7 @@ struct NotebookActionButtonView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(component.title, systemImage: "bolt.fill") { model.runAction(board: board, component: component) }
-                .buttonStyle(.borderedProminent).tint(NotebookPalette.sputnik).disabled(model.busy)
+                .buttonStyle(.borderedProminent).tint(NotebookPalette.sputnik).disabled(model.busy || model.remote.hasMissingPackages)
             if model.remote.isSelected, let remoteRun { Label(remoteRun.label, systemImage: "hourglass").font(.caption) }
             else if !model.remote.isSelected && model.executingTargetID == board.id + ":" + component.id { Label(model.executionLabel, systemImage: "hourglass").font(.caption) }
             else if let result = model.invocationResult(board.id + ":" + component.id) {

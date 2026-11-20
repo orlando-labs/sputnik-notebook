@@ -154,7 +154,7 @@ struct NotebookDependenciesView: View {
                         Spacer()
                         if package.isMissing {
                             Label("Missing", systemImage: "exclamationmark.triangle").foregroundStyle(NotebookPalette.sputnik)
-                            Button("Find in Registry…") {
+                            Button("Resolve in Registry…") {
                                 scroll.scrollTo("registry-installer", anchor: .top)
                                 Task { await controller.findPackageVersions(for: package) }
                             }.disabled(controller.busy || controller.catalogBusy)
