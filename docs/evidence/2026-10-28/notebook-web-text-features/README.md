@@ -56,10 +56,10 @@ preserved. No production service was changed. Linux was not executed.
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [89/89, complete browser suite](browser-vm-production.log) |
-| VM | Vite development | [9 passed](browser-vm-development.log) |
-| Full native | Production | [9 passed](browser-native-production.log) |
-| Full native | Vite development | [9 passed](browser-native-development.log) |
+| VM | Production | [89/89, complete browser suite](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/browser-vm-production.log) |
+| VM | Vite development | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/browser-vm-development.log) |
+| Full native | Production | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/browser-native-production.log) |
+| Full native | Vite development | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/browser-native-development.log) |
 
 The nine new scenarios cover scope/order/shadowing, exact/empty/literal values,
 immutable old-run projection after new names are saved, stale states, Markdown
@@ -67,17 +67,17 @@ structure and non-fetching media/HTML, authoring/picker/metadata, native Unicode
 diagnostics and navigation, code Undo/IME/Tab/scroll, module save/reload, viewer
 revocation, explicit projection/highlighting limits and temporary preview.
 
-- [48 real-worker remote integrations](core-remote.log).
-- [12 policy integrations](core-policy.log), including both override modes,
+- [48 real-worker remote integrations](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/core-remote.log).
+- [12 policy integrations](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/core-policy.log), including both override modes,
   public ceilings, aggregate accounting, lease/restart cleanup and retention.
-- [Text/syntax/diagnostic/Markdown unit checks](text_features-unit.log), including
+- [Text/syntax/diagnostic/Markdown unit checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/text_features-unit.log), including
   Unicode scalar conversion, split-style placeholders, typed values, invalid
   links, malformed lexical fragments and dense input/work limits.
-- Existing [rich text](rich_text-unit.log), [board editor](board_editor-unit.log),
-  [board renderer](boards-unit.log), [display](displays-unit.log),
-  [input](inputs-unit.log) and [telemetry](telemetry-unit.log) unit checks.
-- [Vue/TypeScript and production build](frontend-build.log).
-- Real main-entry startup in [VM](main-vm.log) and [full native](main-native.log).
+- Existing [rich text](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/rich_text-unit.log), [board editor](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/board_editor-unit.log),
+  [board renderer](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/boards-unit.log), [display](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/displays-unit.log),
+  [input](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/inputs-unit.log) and [telemetry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/telemetry-unit.log) unit checks.
+- [Vue/TypeScript and production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/frontend-build.log).
+- Real main-entry startup in [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/main-vm.log) and [full native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/main-native.log).
 - [Native build summaries](native-summary.json): Core and main/fixture backend
   use complete native body coverage with no VM fallback or runtime bridge.
 - [Source and output fingerprints](source-sha256.json). Whitespace checks passed.
@@ -85,7 +85,7 @@ revocation, explicit projection/highlighting limits and temporary preview.
 The first complete run exhausted Core's intentional eight-worker allowance:
 these new fixtures retained idle heaps after their assertions. The final tests
 explicitly release their own workers in `afterEach`, keeping authored documents
-and results. The original [initial log](browser-vm-production-initial.log) is
+and results. The original [initial log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/browser-vm-production-initial.log) is
 retained; final results are in the table above. This changes test cleanup, not
 the product worker policy.
 
@@ -94,11 +94,11 @@ assertions also check 320 px layout and the mobile variable picker bounds.
 
 | View | Light | Dark |
 | --- | --- | --- |
-| Markdown / published text, desktop | [1280 px](markdown-light-1280.png) | [1280 px](markdown-dark-1280.png) |
-| Markdown / published text, mobile | [375 px](markdown-light-375.png) | [375 px](markdown-dark-375.png) |
-| Sputnik diagnostics | [Light](sputnik-diagnostics-light.png) | [Dark](sputnik-diagnostics-dark.png) |
+| Markdown / published text, desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/markdown-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/markdown-dark-1280.png) |
+| Markdown / published text, mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/markdown-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/markdown-dark-375.png) |
+| Sputnik diagnostics | [Light](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/sputnik-diagnostics-light.png) | [Dark](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/sputnik-diagnostics-dark.png) |
 
-[Variable picker at 375 px](text-variable-picker-mobile.png).
+[Variable picker at 375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-text-features/text-variable-picker-mobile.png).
 
 Reproduction:
 

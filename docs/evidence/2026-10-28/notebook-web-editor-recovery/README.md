@@ -48,11 +48,11 @@ server storage format are reused. No deployment was performed.
 
 | Configuration | Result |
 | --- | --- |
-| VM, production assets, complete browser suite | [98 passed](browser-vm-production.log) |
-| VM, final production assets, editor/document/source checks | [22 passed](browser-final-focused-vm-production.log) |
-| Native backend, final production assets | [9 passed](browser-native-production.log) |
-| Native backend, Vite development | [9 passed](browser-native-development.log) |
-| VM backend, Vite development | [9 passed](browser-vm-development.log) |
+| VM, production assets, complete browser suite | [98 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/browser-vm-production.log) |
+| VM, final production assets, editor/document/source checks | [22 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/browser-final-focused-vm-production.log) |
+| Native backend, final production assets | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/browser-native-production.log) |
+| Native backend, Vite development | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/browser-native-development.log) |
+| VM backend, Vite development | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/browser-vm-development.log) |
 
 The complete suite passed before the final current-account restore check and
 immediate checkpoint-status refinement. The final 22 focused checks cover those
@@ -80,11 +80,11 @@ The nine new real-Core browser scenarios cover:
 9. Account switching in another tab, current role downgrade, kept local copy and
    successful restore after edit access returns.
 
-[Build/type checking](frontend-build.log) passed. Pure-code checks also passed:
-[editor/merge/journal](editor-recovery-unit.log), [rich text](rich_text-unit.log),
-[board editor](board_editor-unit.log), [boards](boards-unit.log),
-[displays](displays-unit.log), [inputs](inputs-unit.log),
-[telemetry](telemetry-unit.log), [text/syntax/Markdown](text_features-unit.log).
+[Build/type checking](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/frontend-build.log) passed. Pure-code checks also passed:
+[editor/merge/journal](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/editor-recovery-unit.log), [rich text](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/rich_text-unit.log),
+[board editor](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/board_editor-unit.log), [boards](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/boards-unit.log),
+[displays](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/displays-unit.log), [inputs](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/inputs-unit.log),
+[telemetry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/telemetry-unit.log), [text/syntax/Markdown](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/text_features-unit.log).
 The new pure-code checks include exact integers, delete/order conflicts,
 formatting/source coupling, prototype keys, expiry/account/project validation,
 unsafe recovery paths and a valid full 16 MiB binary edit. `git diff --check` and
@@ -96,14 +96,14 @@ Inspected the existing palette, line/editor spacing, native controls and dialog
 layout in light/dark at desktop and phone widths. Automated overflow assertions
 also cover 320 px. Screenshots:
 
-- [Sheet operations, desktop](editor-operations-light-1280.png)
-- [Sheet operations, dark phone](editor-operations-dark-375.png)
-- [Save comparison, desktop light](save-conflict-light-1280.png)
-- [Save comparison, desktop dark](save-conflict-dark-1280.png)
-- [Save comparison, phone light](save-conflict-light-375.png)
-- [Save comparison, phone dark](save-conflict-dark-375.png)
-- [Local recovery and uncertain Save](draft-recovery-light-1280.png)
-- [Module rename/move](move-module-light-1280.png)
+- [Sheet operations, desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/editor-operations-light-1280.png)
+- [Sheet operations, dark phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/editor-operations-dark-375.png)
+- [Save comparison, desktop light](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/save-conflict-light-1280.png)
+- [Save comparison, desktop dark](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/save-conflict-dark-1280.png)
+- [Save comparison, phone light](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/save-conflict-light-375.png)
+- [Save comparison, phone dark](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/save-conflict-dark-375.png)
+- [Local recovery and uncertain Save](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/draft-recovery-light-1280.png)
+- [Module rename/move](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-editor-recovery/move-module-light-1280.png)
 
 ## Reproduction
 

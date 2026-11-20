@@ -54,15 +54,15 @@ agent/worker and disposable local OAuth/catalog/registry fixtures.
 
 | Check | Result |
 | --- | --- |
-| Focused audio, VM production | [9 passed](browser-vm-production.log) |
-| Full web suite, VM production | [106 passed; one login-fixture failure](browser-full-vm-production.log) |
-| That scenario, isolated recheck | [1 passed](browser-board-recheck.log) |
-| Audio, native production | [9 passed](browser-native-production.log) |
-| Audio, VM Vite | [9 passed](browser-vm-development.log) |
-| Audio, native Vite | [9 passed](browser-native-development.log) |
-| Final unmount refinement, VM/native production and VM Vite | [1 passed](browser-cleanup-vm-production.log), [1 passed](browser-cleanup-native-production.log), [1 passed](browser-cleanup-vm-development.log) |
-| Existing Core audio test | [Passed](core-audio-test.log) |
-| Type checking/production assets | [Passed](frontend-build.log) |
+| Focused audio, VM production | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-vm-production.log) |
+| Full web suite, VM production | [106 passed; one login-fixture failure](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-full-vm-production.log) |
+| That scenario, isolated recheck | [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-board-recheck.log) |
+| Audio, native production | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-native-production.log) |
+| Audio, VM Vite | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-vm-development.log) |
+| Audio, native Vite | [9 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-native-development.log) |
+| Final unmount refinement, VM/native production and VM Vite | [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-cleanup-vm-production.log), [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-cleanup-native-production.log), [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/browser-cleanup-vm-development.log) |
+| Existing Core audio test | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/core-audio-test.log) |
+| Type checking/production assets | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/frontend-build.log) |
 
 The full 107-scenario pass attempt had one transient offline OAuth sign-in
 failure before the affected board-action test reached notebook setup. That exact
@@ -94,10 +94,10 @@ The nine real-worker audio scenarios cover:
 8. Temporary audio preview/export, unchanged template and 60-second policy.
 9. The 16 MiB aggregate byte cap, retaining other results for several large tracks.
 
-Pure-code checks passed: [audio](audio-unit.log), [editor recovery](editor_recovery-unit.log),
-[rich text](rich_text-unit.log), [text features](text_features-unit.log),
-[board editor](board_editor-unit.log), [boards](boards-unit.log),
-[displays](displays-unit.log), [inputs](inputs-unit.log), [telemetry](telemetry-unit.log).
+Pure-code checks passed: [audio](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/audio-unit.log), [editor recovery](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/editor_recovery-unit.log),
+[rich text](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/rich_text-unit.log), [text features](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/text_features-unit.log),
+[board editor](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/board_editor-unit.log), [boards](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/boards-unit.log),
+[displays](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/displays-unit.log), [inputs](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/inputs-unit.log), [telemetry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/telemetry-unit.log).
 Audio checks include exact PCM/WAV bytes, peaks, malformed files/frames/encodings,
 non-finite samples, uint64 boundaries, ordered controls, replay and decode limits.
 The existing Core test covers the canonical package API, file/PCM/stream,
@@ -115,10 +115,10 @@ claimed: file/audio/image input and annotations remain Stage 4g.2.
 
 ## Visual evidence
 
-- [Player, light desktop](audio-player-light-1280.png)
-- [Player, dark desktop](audio-player-dark-1280.png)
-- [Player, light phone](audio-player-light-375.png)
-- [Player, dark phone](audio-player-dark-375.png)
+- [Player, light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/audio-player-light-1280.png)
+- [Player, dark desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/audio-player-dark-1280.png)
+- [Player, light phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/audio-player-light-375.png)
+- [Player, dark phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio/audio-player-dark-375.png)
 
 ## Reproduce
 

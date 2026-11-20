@@ -38,10 +38,10 @@ configuration, for **64 passing browser tests**:
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [16 passed](browser-vm-production.log) |
-| VM | Development + HMR | [16 passed](browser-vm-development.log) |
-| Rebuilt native fixture | Production | [16 passed](browser-native-production.log) |
-| Rebuilt native fixture | Development + HMR | [16 passed](browser-native-development.log) |
+| VM | Production | [16 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/browser-vm-production.log) |
+| VM | Development + HMR | [16 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/browser-vm-development.log) |
+| Rebuilt native fixture | Production | [16 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/browser-native-production.log) |
+| Rebuilt native fixture | Development + HMR | [16 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/browser-native-development.log) |
 
 The six new real-core scenarios cover explicit/concurrent initialization,
 multiple sheets and cell structure across save/reload, no run on save/load,
@@ -56,7 +56,7 @@ body coverage, VM independence, no runtime bridge and zero fallback. See
 [fixture build](fixture-native-build.json), [production build](main-native-build.json).
 The production entry also passed its VM and native startup checks with an
 unstarted core, confirming that anonymous startup stays independent of agent
-availability; captured output is in [main-entry.log](main-entry.log).
+availability; captured output is in [main-entry.log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/main-entry.log).
 
 All OAuth exchanges used the offline Alice/Bob fixture. The updated preview at
 `http://127.0.0.1:3010` reopens the original catalog database; its existing project
@@ -68,8 +68,8 @@ local checks.
 Light/dark editor states were reviewed after source save, with desktop and
 mobile layouts, and no horizontal overflow at 320/375/1280 px:
 
-- [Light desktop](editor-light-1280.png), [dark desktop](editor-dark-1280.png).
-- [Light mobile](editor-light-375.png), [dark mobile](editor-dark-375.png).
+- [Light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/editor-light-1280.png), [dark desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/editor-dark-1280.png).
+- [Light mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/editor-light-375.png), [dark mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-documents/editor-dark-375.png).
 
 The source editor deliberately does not claim runtime output, rich-text editing,
 board/component rendering or full project import/export. These are the next

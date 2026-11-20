@@ -39,10 +39,10 @@ configuration, for **92 passing browser tests**:
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [23 passed](browser-vm-production.log) |
-| VM | Development + HMR | [23 passed](browser-vm-development.log) |
-| Rebuilt full-native fixture | Production | [23 passed](browser-native-production.log) |
-| Rebuilt full-native fixture | Development + HMR | [23 passed](browser-native-development.log) |
+| VM | Production | [23 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/browser-vm-production.log) |
+| VM | Development + HMR | [23 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/browser-vm-development.log) |
+| Rebuilt full-native fixture | Production | [23 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/browser-native-production.log) |
+| Rebuilt full-native fixture | Development + HMR | [23 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/browser-native-development.log) |
 
 The seven execution scenarios cover Run All and single-cell state, live output,
 source provenance/history, failures, preparation/cooperative/force cancellation,
@@ -62,8 +62,8 @@ Both production entry and fixture compiled with `--target native
 --require-full-native`: 2696 native bodies, full body coverage, VM independence,
 no runtime bridge and zero fallback. Binary hashes and compiler timings are in
 [the native summary](native-summary.json). The real entry also passed anonymous
-startup with an unstarted core in [VM](main-entry-vm.log) and
-[full-native](main-entry-native.log).
+startup with an unstarted core in [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/main-entry-vm.log) and
+[full-native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/main-entry-native.log).
 
 OAuth uses the offline Alice/Bob fixture throughout these checks. The refreshed
 preview at `http://127.0.0.1:3010` uses the existing catalog and independent core
@@ -77,8 +77,8 @@ Real GitHub consent and production deployment are outside these local checks.
 Reviewed saved code, text output and values in both themes on desktop and mobile.
 The browser scenarios also assert no horizontal overflow at 320/375/1280 px.
 
-- [Light desktop](results-light-1280.png), [dark desktop](results-dark-1280.png).
-- [Light mobile](results-light-375.png), [dark mobile](results-dark-375.png).
+- [Light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/results-light-1280.png), [dark desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/results-dark-1280.png).
+- [Light mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/results-light-375.png), [dark mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-execution/results-dark-375.png).
 
 The implementation and remaining stages are described in
 [the implementation plan](../../../engineering/notebook-web-implementation.md).

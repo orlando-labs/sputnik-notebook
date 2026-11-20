@@ -43,7 +43,7 @@ CUDA exposes only the two supported RTX devices.
   all three AMD GPUs and both RTX GPUs. Test projects were deleted and workers
   exited; results are in the two `*-api-gpu.json` files.
 - Mac CPU/MPS checks ran with automatic MPS fallback disabled, including a fresh
-  public registry installation. See [macos-public-mps.log](macos-public-mps.log).
+  public registry installation. See [macos-public-mps.log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/lazy-thread-pools/macos-public-mps.log).
 
 Generic package conformance used isolated stores, VM and supported full-native
 fixtures, bytecode/mixed delivery and exact lock hashes. Python/Ruby bridge

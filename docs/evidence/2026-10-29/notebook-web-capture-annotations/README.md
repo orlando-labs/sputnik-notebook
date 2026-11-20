@@ -62,19 +62,19 @@ bindings are subsequent Stage 4g.2.3 work; they are not claimed by this slice.
 
 | Check | Result |
 | --- | --- |
-| Capture/annotation matrix, VM production | [11 passed](browser-vm-production.log) |
-| Capture/annotation matrix, VM Vite | [11 passed](browser-vm-development.log) |
-| Capture/annotation matrix, native production | [11 passed](browser-native-production.log) |
-| Capture/annotation matrix, native Vite | [11 passed](browser-native-development.log) |
-| Native HTTP permission/CSP regression | [1 passed](browser-policy.log) |
-| Final annotation toolbar/theme layout | [1 passed](browser-final-layout.log) |
-| Pure recording/worklet/geometry/schema checks | [Passed](capture-unit.log) |
-| Shared worker media + annotation validation | [Passed](worker-media-test.log) |
-| Existing Core worker-host/audio suites | [Passed](core-regressions.log) |
-| Board editor pure checks | [Passed](board-editor-unit.log) |
-| Type checking/production assets | [Passed](frontend-build.log) |
-| Adjacent browser regression group | [49 passed; one OAuth-fixture failure](browser-regressions.log) |
-| Isolated OAuth-fixture recheck | [1 passed](browser-regression-recheck.log) |
+| Capture/annotation matrix, VM production | [11 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-vm-production.log) |
+| Capture/annotation matrix, VM Vite | [11 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-vm-development.log) |
+| Capture/annotation matrix, native production | [11 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-native-production.log) |
+| Capture/annotation matrix, native Vite | [11 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-native-development.log) |
+| Native HTTP permission/CSP regression | [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-policy.log) |
+| Final annotation toolbar/theme layout | [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-final-layout.log) |
+| Pure recording/worklet/geometry/schema checks | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/capture-unit.log) |
+| Shared worker media + annotation validation | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/worker-media-test.log) |
+| Existing Core worker-host/audio suites | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/core-regressions.log) |
+| Board editor pure checks | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/board-editor-unit.log) |
+| Type checking/production assets | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/frontend-build.log) |
+| Adjacent browser regression group | [49 passed; one OAuth-fixture failure](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-regressions.log) |
+| Isolated OAuth-fixture recheck | [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/browser-regression-recheck.log) |
 
 The adjacent 50-scenario group had one transient offline OAuth sign-in failure
 before notebook setup in the existing board-creation scenario. The other 49
@@ -123,12 +123,12 @@ were not exercised; narrow widths are browser layout checks.
 
 ## Visual evidence
 
-- [Recording, light desktop](audio-recording-light.png)
-- [Recording, dark phone width](audio-recording-dark.png)
-- [Image annotations, light desktop](image-annotations-light-1280.png)
-- [Image annotations, dark desktop](image-annotations-dark-1280.png)
-- [Image annotations, light phone](image-annotations-light-375.png)
-- [Image annotations, dark phone](image-annotations-dark-375.png)
+- [Recording, light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/audio-recording-light.png)
+- [Recording, dark phone width](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/audio-recording-dark.png)
+- [Image annotations, light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/image-annotations-light-1280.png)
+- [Image annotations, dark desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/image-annotations-dark-1280.png)
+- [Image annotations, light phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/image-annotations-light-375.png)
+- [Image annotations, dark phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-capture-annotations/image-annotations-dark-375.png)
 
 ## Reproduce
 

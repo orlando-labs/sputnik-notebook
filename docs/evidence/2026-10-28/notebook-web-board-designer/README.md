@@ -46,17 +46,17 @@ All 61 browser scenarios passed in each configuration: **244 full-suite passes**
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [61 passed](browser-vm-production.log) |
-| VM | Development + HMR | [61 passed](browser-vm-development.log) |
-| Full native | Production | [61 passed](browser-native-production.log) |
-| Full native | Development + HMR | [61 passed](browser-native-development.log) |
+| VM | Production | [61 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/browser-vm-production.log) |
+| VM | Development + HMR | [61 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/browser-vm-development.log) |
+| Full native | Production | [61 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/browser-native-production.log) |
+| Full native | Development + HMR | [61 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/browser-native-development.log) |
 
 Final visual inspection corrected generic dialog CSS overriding the desktop
 width and overlapping canvas/inspector tracks on narrow screens. The final
 VM/development full suite includes those fixes. The five designer scenarios also
-passed again on [VM/production](designer-vm-production-final.log),
-[native/production](designer-native-production-final.log) and
-[native/development](designer-native-development-final.log): **15 additional
+passed again on [VM/production](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/designer-vm-production-final.log),
+[native/production](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/designer-native-production-final.log) and
+[native/development](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/designer-native-development-final.log): **15 additional
 passes**. Assertions cover the wide desktop dialog, absence of page/modal
 horizontal overflow and nonoverlapping stacked inspector bounds at 375/320 px.
 
@@ -66,19 +66,19 @@ nested duplication/ID remapping, Undo/Redo, tabs/splits/parameter authoring, vie
 access and revocation, concurrent revision conflicts, modal shortcuts, lost
 accepted Save responses and board duplicate/delete lifecycle.
 
-The [initial VM/development full run](browser-vm-development-initial.log) had two
+The [initial VM/development full run](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/browser-vm-development-initial.log) had two
 failures in existing OAuth/login scenarios (a 403 during sign-in and an incomplete
 callback); all five designer scenarios passed. The complete repeated run above
 passed 61/61, including those two tests. No authentication behavior or timeouts
 were changed; the intermittent cause was not established.
 
-- [Editor unit tests](editor-unit.log): capacity/atomic moves, nested identities
+- [Editor unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/editor-unit.log): capacity/atomic moves, nested identities
   and metadata, exact integers, native limits and bounded history.
-- Existing [board](boards-unit.log), [display](displays-unit.log),
-  [input](inputs-unit.log) and [telemetry](telemetry-unit.log) checks pass.
-- [Vue/TypeScript and production build](frontend-build.log).
-- Real application entry startup: [VM](main-entry-vm.log),
-  [full native](main-entry-native.log).
+- Existing [board](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/boards-unit.log), [display](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/displays-unit.log),
+  [input](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/inputs-unit.log) and [telemetry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/telemetry-unit.log) checks pass.
+- [Vue/TypeScript and production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/frontend-build.log).
+- Real application entry startup: [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/main-entry-vm.log),
+  [full native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/main-entry-native.log).
 - This is a frontend-only slice. Native main/fixture binaries from the preceding
   slice were reused, without a new native build. Their
   [recorded build summary](../notebook-web-board-view/native-summary.json)
@@ -93,8 +93,8 @@ canvas and inspector stack in the modal's scrolling body.
 
 | Layout | Light | Dark |
 | --- | --- | --- |
-| Desktop | [1280 px](board-designer-light-1280.png) | [1280 px](board-designer-dark-1280.png) |
-| Mobile | [375 px](board-designer-light-375.png) | [375 px](board-designer-dark-375.png) |
+| Desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/board-designer-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/board-designer-dark-1280.png) |
+| Mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/board-designer-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-designer/board-designer-dark-375.png) |
 
 The preview at `http://127.0.0.1:3010` was refreshed. The page and current JS/CSS
 assets return HTTP 200; its database and external core socket were retained:

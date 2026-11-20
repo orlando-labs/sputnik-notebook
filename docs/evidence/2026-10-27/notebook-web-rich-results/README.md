@@ -48,10 +48,10 @@ and worker in each supported configuration, for **112 passing browser tests**:
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [28 passed](browser-vm-production.log) |
-| VM | Development + HMR | [28 passed](browser-vm-development.log) |
-| Rebuilt full-native fixture | Production | [28 passed](browser-native-production.log) |
-| Rebuilt full-native fixture | Development + HMR | [28 passed](browser-native-development.log) |
+| VM | Production | [28 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/browser-vm-production.log) |
+| VM | Development + HMR | [28 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/browser-vm-development.log) |
+| Rebuilt full-native fixture | Production | [28 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/browser-native-production.log) |
+| Rebuilt full-native fixture | Development + HMR | [28 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/browser-native-development.log) |
 
 Five new scenarios cover exact int64/boolean/null/text values, stable sorting,
 escaping/filtering/selection, CSV/Markdown downloads, paging and export beyond
@@ -72,11 +72,11 @@ The rebuilt production entry and fixture each compiled 2760 bodies with
 no runtime bridge and zero fallback. See [native summary](native-summary.json),
 [production report](main-native-build.json) and
 [fixture report](fixture-native-build.json). Real entry startup passed with an
-unstarted core in [VM](main-entry-vm.log) and [native](main-entry-native.log).
+unstarted core in [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/main-entry-vm.log) and [native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/main-entry-native.log).
 
-The shared engine passed [direct API/package boundary checks](core-api.log)
-and [worker-host checks](worker-host.log). The final shared evaluator/worker
-rebuild is recorded in [worker build](worker-build.log).
+The shared engine passed [direct API/package boundary checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/core-api.log)
+and [worker-host checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/worker-host.log). The final shared evaluator/worker
+rebuild is recorded in [worker build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/worker-build.log).
 
 The preview at `http://127.0.0.1:3010` was restarted against the existing catalog
 and independent agent. Browser login under Bob confirmed the retained single
@@ -92,9 +92,9 @@ horizontal page overflow at 320/375/1280 px; wide tables scroll internally.
 
 | Result | Light desktop | Dark desktop | Light mobile | Dark mobile |
 | --- | --- | --- | --- | --- |
-| Table | [1280](table-light-1280.png) | [1280](table-dark-1280.png) | [375](table-light-375.png) | [375](table-dark-375.png) |
-| Plot | [1280](plot-light-1280.png) | [1280](plot-dark-1280.png) | [375](plot-light-375.png) | [375](plot-dark-375.png) |
-| Images | [1280](images-light-1280.png) | [1280](images-dark-1280.png) | [375](images-light-375.png) | [375](images-dark-375.png) |
+| Table | [1280](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/table-light-1280.png) | [1280](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/table-dark-1280.png) | [375](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/table-light-375.png) | [375](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/table-dark-375.png) |
+| Plot | [1280](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/plot-light-1280.png) | [1280](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/plot-dark-1280.png) | [375](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/plot-light-375.png) | [375](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/plot-dark-375.png) |
+| Images | [1280](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/images-light-1280.png) | [1280](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/images-dark-1280.png) | [375](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/images-light-375.png) | [375](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-rich-results/images-dark-375.png) |
 
 See [the implementation plan](../../../engineering/notebook-web-implementation.md)
 for the subsequent source/transfer and interactive notebook stages.

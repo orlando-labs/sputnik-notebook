@@ -58,17 +58,17 @@ charged, and leave a fresh copy with zero remaining time and Run disabled.
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Development | 6 passed, 1 intentional skip | [log](browser-vm-development.log) |
-| VM | Production | 12 public/resource checks + 10 workspace regressions | [public/resources](browser-vm-production.log), [workspace](browser-vm-workspace.log) |
-| Full native | Development | 6 passed, 1 intentional skip | [log](browser-native-development.log) |
-| Full native | Production | 29 public/execution/resource/workspace checks | [log](browser-native-production.log) |
+| VM | Development | 6 passed, 1 intentional skip | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/browser-vm-development.log) |
+| VM | Production | 12 public/resource checks + 10 workspace regressions | [public/resources](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/browser-vm-production.log), [workspace](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/browser-vm-workspace.log) |
+| Full native | Development | 6 passed, 1 intentional skip | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/browser-native-development.log) |
+| Full native | Production | 29 public/execution/resource/workspace checks | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/browser-native-production.log) |
 
 Only development skips the full minute; VM and full-native production execute
 it. This gives **63 passing browser executions** and **2 intentional skips**.
 Desktop/mobile at 1280/375 px and both color schemes were checked for overflow;
 the public notebook screenshots were visually inspected.
 
-- [Sputnik adapter integration](public-adapter.log) verifies a pinned revision
+- [Sputnik adapter integration](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/public-adapter.log) verifies a pinned revision
   after source-head advancement, inert opens, idempotence, ownership, one/global
   active-copy admission, replaced-profile storage/time/lease restrictions,
   preservation of tighter operator quotas and aggregate parallel-sheet charging.
@@ -79,21 +79,21 @@ the public notebook screenshots were visually inspected.
   groups, including an actual anonymous cookie and positive charged time across
   HTTP/Core restarts. The other groups cover SSR, provenance/CSRF, >1 MiB exact
   upload/download, private assets and signed-account execution/recovery.
-  See [result](production-probe.log) and [process log](production-processes.log).
+  See [result](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/production-probe.log) and [process log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/production-processes.log).
   Its authenticated `run_count` refers to the private project's registry.
-- [Process cleanup](process-cleanup.log) / [summary](process-cleanup-summary.json)
+- [Process cleanup](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/process-cleanup.log) / [summary](process-cleanup-summary.json)
   cover VM/development and native/production with SIGTERM and SIGKILL, including
   a real active worker: each test-owned process set reaches zero. A separate
   [final inventory](process-inventory.json) records no remaining notebook test
   processes. Unrelated pre-existing Orbit fixtures and app/plugin processes are
   excluded and untouched.
-- [Vue/TypeScript build](frontend-build.log) passes with the existing Vite chunk
+- [Vue/TypeScript build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/frontend-build.log) passes with the existing Vite chunk
   size warning. Native builds have full body coverage and zero VM fallback:
-  [Core](core-native-build.log), [main](main-native-build.log),
-  [fixture](fixture-native-build.log), [summary](native-summary.json).
+  [Core](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/core-native-build.log), [main](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/main-native-build.log),
+  [fixture](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/fixture-native-build.log), [summary](native-summary.json).
   [SDK/checkout identities](identities.json) and [SHA-256 inputs](source-sha256.json)
   identify the exact workspace compiler, locks, relevant sources and binaries.
-  [App](package-lock.log) / [Core](core-package-lock.log) locks use Sputnik 1.0.0.
+  [App](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/package-lock.log) / [Core](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/core-package-lock.log) locks use Sputnik 1.0.0.
 
 The first native-production pass hit `TCP write: Broken pipe` in the subsequent
 private OAuth login after the minute-long public run. The HTTP pool retained an
@@ -101,7 +101,7 @@ idle connection longer than the local provider server. The application now gives
 each OAuth exchange its own transport/client and closes it after consuming the
 bounded response. Authorization codes are never replayed. Acceptance repeats the
 full minute followed by private login on VM and native. The original failing run
-is retained as [initial native acceptance](browser-native-production-initial.log).
+is retained as [initial native acceptance](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/browser-native-production-initial.log).
 Earlier test authoring also corrected two expectations: malformed dependency
 metadata returns 400, and Sputnik string results include their printed quotes.
 
@@ -114,8 +114,8 @@ remain Stage 4i.4. No production service or publication was deployed.
 
 | Light desktop | Dark desktop |
 | --- | --- |
-| ![Light desktop public notebook](public-light-1280.png) | ![Dark desktop public notebook](public-dark-1280.png) |
+| [Light desktop public notebook](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/public-light-1280.png) | [Dark desktop public notebook](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/public-dark-1280.png) |
 
 | Light mobile | Dark mobile |
 | --- | --- |
-| ![Light mobile public notebook](public-light-375.png) | ![Dark mobile public notebook](public-dark-375.png) |
+| [Light mobile public notebook](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/public-light-375.png) | [Dark mobile public notebook](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-11-01/notebook-web-public/public-dark-375.png) |

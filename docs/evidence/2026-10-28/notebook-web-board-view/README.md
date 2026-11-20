@@ -62,10 +62,10 @@ All 56 browser scenarios passed in each configuration: **224 full-suite passes**
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [56 passed](browser-vm-production.log) |
-| VM | Development + HMR | [56 passed](browser-vm-development.log) |
-| Full native | Production | [56 passed](browser-native-production.log) |
-| Full native | Development + HMR | [56 passed](browser-native-development.log) |
+| VM | Production | [56 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/browser-vm-production.log) |
+| VM | Development + HMR | [56 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/browser-vm-development.log) |
+| Full native | Production | [56 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/browser-native-production.log) |
+| Full native | Development + HMR | [56 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/browser-native-development.log) |
 
 The six new scenarios use the real core to check inert board browsing and saved
 document/extension preservation; legacy columns and fixed modern rows; nested
@@ -74,15 +74,15 @@ live charts/images/progress/stopwatch and reload without replay; controller
 isolation and frozen numeric bindings; reader exports and revocation; and a real
 isolated Action invocation that cannot replace sheet results. The final
 New Sheet navigation adjustment also passed in the later full VM/development and
-native/production runs and a dedicated [VM/production check](navigation-final-vm.log).
+native/production runs and a dedicated [VM/production check](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/navigation-final-vm.log).
 
-- [Board unit tests](boards-unit.log): inert legacy normalization, exact source
+- [Board unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/boards-unit.log): inert legacy normalization, exact source
   IDs, reverse source order, channel/controller isolation and stale provenance.
-- Existing [display](displays-test.log), [input](inputs-test.log) and
-  [telemetry](telemetry-test.log) unit checks remain green.
-- [Vue/TypeScript and production Vite build](frontend-build.log).
-- [Shared core package/direct API](core-api.log).
-- Real entry startup: [VM](main-entry-vm.log), [native](main-entry-native.log).
+- Existing [display](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/displays-test.log), [input](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/inputs-test.log) and
+  [telemetry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/telemetry-test.log) unit checks remain green.
+- [Vue/TypeScript and production Vite build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/frontend-build.log).
+- [Shared core package/direct API](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/core-api.log).
+- Real entry startup: [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/main-entry-vm.log), [native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/main-entry-native.log).
 - Both [main](main-native-build.json) and [fixture](fixture-native-build.json)
   builds require `--target native --require-full-native`: **2972 native bodies
   each**, full body coverage, VM independence, no runtime bridge and zero fallback.
@@ -94,10 +94,10 @@ inspected; saved images cover desktop and mobile widths:
 
 | View | Light | Dark |
 | --- | --- | --- |
-| Layout, desktop | [1280 px](board-layout-light-1280.png) | [1280 px](board-layout-dark-1280.png) |
-| Layout, mobile | [375 px](board-layout-light-375.png) | [375 px](board-layout-dark-375.png) |
-| Results, desktop | [1280 px](board-results-light-1280.png) | [1280 px](board-results-dark-1280.png) |
-| Results, mobile | [375 px](board-results-light-375.png) | [375 px](board-results-dark-375.png) |
+| Layout, desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-layout-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-layout-dark-1280.png) |
+| Layout, mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-layout-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-layout-dark-375.png) |
+| Results, desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-results-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-results-dark-1280.png) |
+| Results, mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-results-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-board-view/board-results-dark-375.png) |
 
 The offline fixture preview at `http://127.0.0.1:3010` was refreshed with its
 existing database and external core retained. The page and both current assets

@@ -36,26 +36,26 @@ All 45 browser scenarios passed in each configuration (180 full-suite passes):
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [45 passed](browser-vm-production.log) |
-| VM | Development + HMR | [45 passed](browser-vm-development.log) |
-| Full native | Production | [45 passed](browser-native-production.log) |
-| Full native | Development + HMR | [45 passed](browser-native-development.log) |
+| VM | Production | [45 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/browser-vm-production.log) |
+| VM | Development + HMR | [45 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/browser-vm-development.log) |
+| Full native | Production | [45 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/browser-native-production.log) |
+| Full native | Development + HMR | [45 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/browser-native-development.log) |
 
 After the final responsive-axis adjustment, five affected scenarios passed again
-on [VM/production](browser-final-vm.log) and
-[native/development](browser-final-native.log). These cover real plot zoom/pan/PNG,
+on [VM/production](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/browser-final-vm.log) and
+[native/development](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/browser-final-native.log). These cover real plot zoom/pan/PNG,
 live precision, stopwatch/chart recovery without replay, viewport persistence,
 Stop with partial progress, large-chart CSV, read-only sharing/revocation, stale
 Manual measurements after Apply, frozen history and authored-setting preservation.
 
-- [Telemetry tests](telemetry-test.log): exact large durations, tiny/large and
+- [Telemetry tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/telemetry-test.log): exact large durations, tiny/large and
   degenerate chart domains, extrema/order-preserving sampling, complete CSV,
   narrow scientific axes and coordinate mapping.
-- [Input conversion tests](inputs-test.log): exact Int64, typed ranges, choices
+- [Input conversion tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/inputs-test.log): exact Int64, typed ranges, choices
   and string validation.
-- [Vue/TypeScript and production asset build](frontend-build.log).
-- [Common-core package boundary and direct API](core-api.log).
-- [Real native application entry](main-entry-native.log), with a lazy unstarted core.
+- [Vue/TypeScript and production asset build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/frontend-build.log).
+- [Common-core package boundary and direct API](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/core-api.log).
+- [Real native application entry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/main-entry-native.log), with a lazy unstarted core.
 - Both [main](main-native-build.json) and [fixture](fixture-native-build.json)
   builds used `--target native --require-full-native`: 2957 native bodies each,
   full body coverage, VM independence, no runtime bridge and zero fallback.
@@ -64,10 +64,10 @@ Manual measurements after Apply, frozen history and authored-setting preservatio
 Light/dark layouts were checked at 1280, 375 and 320 px without horizontal page
 overflow. Final mobile screenshots were visually inspected after the axis fix:
 
-- [Light, 1280 px](runtime-telemetry-light-1280.png)
-- [Dark, 1280 px](runtime-telemetry-dark-1280.png)
-- [Light, 375 px](runtime-telemetry-light-375.png)
-- [Dark, 375 px](runtime-telemetry-dark-375.png)
+- [Light, 1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/runtime-telemetry-light-1280.png)
+- [Dark, 1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/runtime-telemetry-dark-1280.png)
+- [Light, 375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/runtime-telemetry-light-375.png)
+- [Dark, 375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-presentation-gaps/runtime-telemetry-dark-375.png)
 
 The offline fixture preview was refreshed at `http://127.0.0.1:3010` with its
 existing database and external core retained. The page and both current assets

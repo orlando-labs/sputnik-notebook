@@ -35,15 +35,15 @@ responses and explicit same-command retry.
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 1/1 transfer | [log](browser-vm-production.log) |
-| VM | Vite development | 8/8 transfer + regressions | [log](browser-vm-development.log) |
-| Full native | Production | 8/8 transfer + regressions | [log](browser-native-production.log) |
-| Full native | Vite development | 1/1 transfer | [log](browser-native-development.log) |
+| VM | Production | 1/1 transfer | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/browser-vm-production.log) |
+| VM | Vite development | 8/8 transfer + regressions | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/browser-vm-development.log) |
+| Full native | Production | 8/8 transfer + regressions | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/browser-native-production.log) |
+| Full native | Vite development | 1/1 transfer | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/browser-native-development.log) |
 
 [Transfer summary](parity-transfer-summary.json) ·
-[Source inventory](parity-inventory.json) · [Inventory check](parity-inventory.log) ·
-[Native probe build](native-transfer-probe-build.log) ·
-[Vue/TypeScript and production build](frontend-build.log).
+[Source inventory](parity-inventory.json) · [Inventory check](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/parity-inventory.log) ·
+[Native probe build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/native-transfer-probe-build.log) ·
+[Vue/TypeScript and production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/frontend-build.log).
 
 The production build passes with the existing Vite warning about a JS chunk
 larger than 500 kB. No production assets were changed during the final browser
@@ -63,8 +63,8 @@ All **five real-entry acceptance groups passed**:
 5. Core outage gives sanitized 503; independent Core restart retains results and
    charged time.
 
-[Probe report](production-probe.json) · [Result](production-probe.log) ·
-[Child-process log](production-processes.log).
+[Probe report](production-probe.json) · [Result](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/production-probe.log) ·
+[Child-process log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/production-processes.log).
 
 The proxy probe uses loopback HTTP with the documented original Host and one-hop
 HTTPS provenance headers. It does **not** perform TLS or launch nginx. nginx is
@@ -92,8 +92,8 @@ assert no document horizontal overflow at both widths:
 
 | View | Light | Dark |
 | --- | --- | --- |
-| 1280 px | [desktop](palette-light-1280.png) | [desktop](palette-dark-1280.png) |
-| 375 px | [phone](palette-light-375.png) | [phone](palette-dark-375.png) |
+| 1280 px | [desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/palette-light-1280.png) | [desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/palette-dark-1280.png) |
+| 375 px | [phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/palette-light-375.png) | [phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-parity/palette-dark-375.png) |
 
 Node syntax, changed-file whitespace, relative links and reused build hashes
 were checked. These checks do not establish whole-SDK or full Swift feature

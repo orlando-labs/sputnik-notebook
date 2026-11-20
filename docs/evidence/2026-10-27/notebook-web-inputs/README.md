@@ -49,10 +49,10 @@ All **42 browser scenarios passed in each configuration — 168 full-suite passe
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [42 passed](browser-vm-production.log) |
-| VM | Development + HMR | [42 passed](browser-vm-development.log) |
-| Full native | Production | [42 passed](browser-native-production.log) |
-| Full native | Development + HMR | [42 passed](browser-native-development.log) |
+| VM | Production | [42 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/browser-vm-production.log) |
+| VM | Development + HMR | [42 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/browser-vm-development.log) |
+| Full native | Production | [42 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/browser-native-production.log) |
+| Full native | Development + HMR | [42 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/browser-native-development.log) |
 
 Seven new scenarios cover atomic project/local Apply, cold state, actual
 Watch/Manual execution and scope isolation; invalid/conflicting/revoked updates;
@@ -60,25 +60,25 @@ inert definition/control authoring; accepted/unaccepted response loss, reload
 and exact retry; busy workers and frozen input versions; all value types,
 range sliders, config validation and extension metadata; navigation guards and
 responsive light/dark layouts at 1280, 375 and 320 px. The final
-[VM input suite](inputs-final.log) also checks integer/decimal slider endpoints
+[VM input suite](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/inputs-final.log) also checks integer/decimal slider endpoints
 with the final frontend. Previous 35 execution/source/transfer/result/catalog
 scenarios remain passing.
 
-[Exact-value unit checks](input-values.log) exercise Int64 boundaries/stepping,
+[Exact-value unit checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/input-values.log) exercise Int64 boundaries/stepping,
 integer and decimal Range round trips, choice and string validation, and numeric
-token preservation. [Vue/TypeScript and Vite](frontend-build.log) passed, as did
+token preservation. [Vue/TypeScript and Vite](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/frontend-build.log) passed, as did
 Node syntax and explicit whitespace checks (including untracked sources).
 
 Both production entry and fixture compiled **2957 bodies** with
 `--target native --require-full-native`, full body coverage, VM independence,
 no runtime bridge and zero fallback: [summary](native-summary.json),
 [production](main-native-build.json), [fixture](fixture-native-build.json).
-Real entry startup passed in [VM](main-entry-vm.log) and
-[native](main-entry-native.log) with a lazy, unstarted core.
+Real entry startup passed in [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/main-entry-vm.log) and
+[native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/main-entry-native.log) with a lazy, unstarted core.
 
-Actual [light desktop](notebook-inputs-light-1280.png),
-[dark mobile](notebook-inputs-dark-375.png) and
-[mobile designer](notebook-input-designer-dark-375.png) screenshots verify the
+Actual [light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/notebook-inputs-light-1280.png),
+[dark mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/notebook-inputs-dark-375.png) and
+[mobile designer](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-inputs/notebook-input-designer-dark-375.png) screenshots verify the
 native palette, card spacing, control layout and bounded dialogs. Unsupported
 display components are not advertised as rendered controls.
 

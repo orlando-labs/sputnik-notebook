@@ -52,18 +52,18 @@ All 75 browser scenarios passed in each configuration: **300 full-suite passes**
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [75 passed](browser-vm-production.log) |
-| VM | Development + HMR | [75 passed](browser-vm-development.log) |
-| Full native | Production | [75 passed](browser-native-production.log) |
-| Full native | Development + HMR | [75 passed](browser-native-development.log) |
+| VM | Production | [75 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/browser-vm-production.log) |
+| VM | Development + HMR | [75 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/browser-vm-development.log) |
+| Full native | Production | [75 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/browser-native-production.log) |
+| Full native | Development + HMR | [75 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/browser-native-development.log) |
 
 After final adjacent-table, range-validation, large-run traversal and list-indent
 adjustments, all seven text scenarios passed again in all four modes:
-[VM/production](rich-text-vm-production-final.log),
-[VM/development](rich-text-vm-development-final.log),
-[native/production](rich-text-native-production-final.log),
-[native/development](rich-text-native-development-final.log): **28 additional
-passes**. A separate single-process [visual capture](visual-final.log) passed too,
+[VM/production](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-vm-production-final.log),
+[VM/development](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-vm-development-final.log),
+[native/production](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-native-production-final.log),
+[native/development](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-native-development-final.log): **28 additional
+passes**. A separate single-process [visual capture](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/visual-final.log) passed too,
 avoiding concurrent screenshot writes/capture artifacts.
 
 The seven new scenarios use the real core for the native Swift sample's
@@ -74,13 +74,13 @@ receipts and concurrent revisions; list Enter/numbering, composition buffering
 and bounded large previews. Every new workflow asserts an empty execution
 registry, including after Save and preview.
 
-- [Rich-text unit tests](rich-text-unit.log) cover both codecs, the Swift sample,
+- [Rich-text unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-unit.log) cover both codecs, the Swift sample,
   Unicode, source diff/remapping, list and table transformations, unsupported
   schemas, adjacent tables and rendering/formatting at 20000 runs.
-- [Editor](editor-unit.log), [board](boards-unit.log), [display](displays-unit.log),
-  [input](inputs-unit.log) and [telemetry](telemetry-unit.log) checks pass.
-- [Vue/TypeScript and production build](frontend-build.log).
-- Real entry startup: [VM](main-entry-vm.log), [full native](main-entry-native.log).
+- [Editor](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/editor-unit.log), [board](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/boards-unit.log), [display](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/displays-unit.log),
+  [input](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/inputs-unit.log) and [telemetry](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/telemetry-unit.log) checks pass.
+- [Vue/TypeScript and production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/frontend-build.log).
+- Real entry startup: [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/main-entry-vm.log), [full native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/main-entry-native.log).
 - This frontend-only slice reuses the preceding native main/fixture binaries.
   Their SHA-256 hashes match the previous build exactly:
   [native reuse check](native-reuse.json). The
@@ -95,8 +95,8 @@ horizontal page overflow at 1280, 375 and 320 px.
 
 | Preview | Light | Dark |
 | --- | --- | --- |
-| Desktop | [1280 px](rich-text-light-1280.png) | [1280 px](rich-text-dark-1280.png) |
-| Mobile | [375 px](rich-text-light-375.png) | [375 px](rich-text-dark-375.png) |
+| Desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-dark-1280.png) |
+| Mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-rich-text/rich-text-dark-375.png) |
 
 The preview at `http://127.0.0.1:3010` was refreshed. Its page and current JS/CSS
 assets return HTTP 200, with the existing database and external core socket

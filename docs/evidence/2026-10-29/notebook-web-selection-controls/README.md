@@ -45,10 +45,10 @@ web SDK 3eb0f05**; the SDK qualification below is part of this result.
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 10 passed | [log](browser-vm-production.log) |
-| VM | Vite development | 10 passed | [log](browser-vm-development.log) |
-| Full native | Production | 10 passed | [log](browser-native-production.log) |
-| Full native | Vite development | 10 passed | [log](browser-native-development.log) |
+| VM | Production | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-vm-production.log) |
+| VM | Vite development | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-vm-development.log) |
+| Full native | Production | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-native-production.log) |
+| Full native | Vite development | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-native-development.log) |
 
 The scenarios use actual controls and shared Core, covering sort/filter and exact
 Int64 key/row, Apply → Run → reopen → Clear, forged source/row/key rejection,
@@ -61,28 +61,28 @@ legacy carousel paths without changing stored collection order.
 
 Additional verification:
 
-- [Pure unit tests](selection-controls-unit.log): exact scalar/row identities,
+- [Pure unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/selection-controls-unit.log): exact scalar/row identities,
   duplicate/null/ambiguous keys, media SHA-256, Gregorian calendar/strict UTC,
   quarter-hour offsets, DST gaps/folds, preset scope/types/Int64/limits/defaults.
-- [Direct worker test](worker-selection.log): immutable native presentation codec,
+- [Direct worker test](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/worker-selection.log): immutable native presentation codec,
   exact source row, forged row/key/hash, duplicate/null keys, ambiguous columns
-  and Clear. [Core regression](core-regressions.log) also passed worker-host.
-- [Existing managed-media worker tests](worker-media.log) passed.
-- [Board editor tests](board-editor-unit.log) and
-  [frontend typecheck/build](frontend-build.log) passed. The existing main-chunk
+  and Clear. [Core regression](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/core-regressions.log) also passed worker-host.
+- [Existing managed-media worker tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/worker-media.log) passed.
+- [Board editor tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/board-editor-unit.log) and
+  [frontend typecheck/build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/frontend-build.log) passed. The existing main-chunk
   size advisory remains non-fatal.
 - [Native build summary](native-summary.json): Core 1357/1357 native bodies,
   web fixture/main 3134/3134, zero VM fallback. Core/worker use the current SDK;
   web fixture/main use the explicitly selected compatible compiler.
-- [Adjacent Vite regressions](browser-regressions.log): all 40 passed, covering
+- [Adjacent Vite regressions](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-regressions.log): all 40 passed, covering
   parameter semantics, source conflicts, Board Designer, accepted media,
   audio annotations, resource settings, storage rejection, cumulative compute
   exhaustion and the public 60-second/profile ceiling.
-- [Final native media/audio regressions](browser-final-media.log): 21 passed;
+- [Final native media/audio regressions](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-final-media.log): 21 passed;
   one existing file-player test paused during the live/terminal UI transition
   and timed out waiting for Pause; the following test failed during OAuth fixture
-  sign-in. Their [isolated recheck](browser-audio-recheck.log) passed both unchanged tests.
-- [Final visual check](browser-visual.log): two scenarios passed, including exact
+  sign-in. Their [isolated recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-audio-recheck.log) passed both unchanged tests.
+- [Final visual check](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/browser-visual.log): two scenarios passed, including exact
   accepted-key display, preset comparison and no horizontal overflow at phone
   width. Desktop and phone screenshots were visually inspected.
 - git diff --check and changed-file whitespace/link checks passed.
@@ -98,7 +98,7 @@ The workspace SDK is now d86d41e. Its recent namespace/bare-call changes prevent
 unchanged Orbit/provider code from starting: orbit.Target reads fail before any
 notebook route or new component runs. This reproduces with a fresh VM cache and
 also occurred in a full-native web application. See the
-[current SDK probe](current-sdk-gate.log) and
+[current SDK probe](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/current-sdk-gate.log) and
 [compiler/commit identities](sdk-compatibility.json).
 
 A narrow SDK experiment confirmed that resolving class constants alone then
@@ -144,11 +144,11 @@ history remain Stage 4h, after the SDK/Orbit release gate.
 
 | Light | Dark |
 | --- | --- |
-| [Desktop](controls-light-1280.png) | [Desktop](controls-dark-1280.png) |
-| [Phone](controls-light-375.png) | [Phone](controls-dark-375.png) |
+| [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/controls-light-1280.png) | [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/controls-dark-1280.png) |
+| [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/controls-light-375.png) | [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/controls-dark-375.png) |
 
-[Accepted selection / exact Int64](shared-selection-accepted.png) ·
-[Preset comparison](preset-review.png) ·
+[Accepted selection / exact Int64](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/shared-selection-accepted.png) ·
+[Preset comparison](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-selection-controls/preset-review.png) ·
 [Source and binary hashes](source-sha256.json) ·
 [Plan](../../../engineering/notebook-web-implementation.md) ·
 [Contract](../../../engineering/notebook-remote-media-inputs.md)

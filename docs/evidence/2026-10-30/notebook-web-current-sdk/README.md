@@ -15,7 +15,7 @@ The full self-test returns 32; the pool self-test returns 17.
 An isolated database probe reproduced the failure after successful migrations
 and located it at orm.s:378, rather than the misleading database cleanup frame.
 After the fix, pool creation, migrations, binding all notebook models and closing
-the database pass. See [before](database-probe.log), [after](database-probe-fixed.log)
+the database pass. See [before](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/database-probe.log), [after](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/database-probe-fixed.log)
 and the [ORM patch](orm-factory.patch).
 
 SDK sources were not modified. Existing unrelated workspace edits were preserved.
@@ -28,10 +28,10 @@ compiler override is required in the normal web runner.
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 40 passed | [log](browser-vm-production.log) |
-| VM | Vite development | 40 passed | [log](browser-vm-development.log) |
-| Full native | Production | 40 passed | [log](browser-native-production.log) |
-| Full native | Vite development | 40 passed | [log](browser-native-development.log) |
+| VM | Production | 40 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/browser-vm-production.log) |
+| VM | Vite development | 40 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/browser-vm-development.log) |
+| Full native | Production | 40 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/browser-native-production.log) |
+| Full native | Vite development | 40 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/browser-native-development.log) |
 
 All **160 browser checks passed**. Each configuration runs the same 40 real browser scenarios: account/session/ACL,
 library/desktop/phone themes, exact run snapshots/comparison/restore/retention,
@@ -46,14 +46,14 @@ policy. Tests use the existing local GitHub provider fixture and real Core/worke
   anonymous session (200), private API rejection (401) and CSP, using the original
   Host and trusted one-hop HTTPS proxy headers. This was local transport with no
   external OAuth request and no Core connection; it is not a deployment test.
-- [Core tests](core-tests.log) passed worker-host and exact shared-selection
+- [Core tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/core-tests.log) passed worker-host and exact shared-selection
   acceptance, including forged source/key/row rejection.
-- [ORM self-test](orm-selftest.log) returns 32; [pool self-test](orm-pool.log) returns 17.
-- The [unchanged atomicity recheck](orm-atomic-final.log) passes. Two preliminary
-  attempts ([first](orm-atomic.log), [second](orm-atomic-recheck.log)) failed the
+- [ORM self-test](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-selftest.log) returns 32; [pool self-test](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-pool.log) returns 17.
+- The [unchanged atomicity recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-atomic-final.log) passes. Two preliminary
+  attempts ([first](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-atomic.log), [second](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-atomic-recheck.log)) failed the
   cancellation rollback/lease assertion during concurrent native builds. A
-  [diagnostic run](orm-atomic-probe.log) reported caught=true, rows=0, leased=0 and
-  passed; the [old SDK baseline](orm-atomic-baseline.log) also passed. The cause of
+  [diagnostic run](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-atomic-probe.log) reported caught=true, rows=0, leased=0 and
+  passed; the [old SDK baseline](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-current-sdk/orm-atomic-baseline.log) also passed. The cause of
   that intermittent assertion was not established. No delay, retry loop or weakened
   assertion was added to the test; the temporary diagnostic source was removed.
 - git diff --check, relative links and source/binary hashes were checked.

@@ -30,10 +30,10 @@ All final runs passed:
 
 | Backend | Assets | Browser scenarios |
 | --- | --- | --- |
-| VM | Production | [80/80, complete suite](browser-vm-production-full.log) |
-| VM | Vite development | [5/5 resource/preview scenarios](browser-vm-development.log) |
-| Full native | Production | [5/5 resource/preview scenarios](browser-native-production.log) |
-| Full native | Vite development | [5/5 resource/preview scenarios](browser-native-development.log) |
+| VM | Production | [80/80, complete suite](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/browser-vm-production-full.log) |
+| VM | Vite development | [5/5 resource/preview scenarios](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/browser-vm-development.log) |
+| Full native | Production | [5/5 resource/preview scenarios](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/browser-native-production.log) |
+| Full native | Vite development | [5/5 resource/preview scenarios](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/browser-native-development.log) |
 
 The new browser scenarios cover inert policy drafts and save/reload, inherited
 defaults, exact MiB conversion, real cumulative quota termination and persisted
@@ -41,16 +41,16 @@ exhaustion, storage rejection without acceptance, copy isolation/clean reopening
 lost accepted Run response recovery with one POST, the public hard ceiling,
 Stop/Force Stop, cross-account reads, viewer restrictions and CSRF.
 
-- [12 Core policy integrations](core-policy.log), including both launch modes,
+- [12 Core policy integrations](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/core-policy.log), including both launch modes,
   profile replacement, retention/storage, aggregate budgets, accounting failures,
   leases and restart cleanup.
-- [48 existing real-worker remote integrations](core-remote.log).
-- [Direct web preview adapter in VM](preview-vm.log), including sanitized
+- [48 existing real-worker remote integrations](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/core-remote.log).
+- [Direct web preview adapter in VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/preview-vm.log), including sanitized
   resource fields, native book settings, saved-copy and Run receipts.
-- [Resource conversion/Int64 unit checks](resource-unit.log) and existing
-  [portable text checks](rich-text-unit.log).
-- [Vue/TypeScript and production build](frontend-build.log).
-- Actual main-entry startup in [VM](main-vm.log) and [full native](main-native.log).
+- [Resource conversion/Int64 unit checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/resource-unit.log) and existing
+  [portable text checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/rich-text-unit.log).
+- [Vue/TypeScript and production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/frontend-build.log).
+- Actual main-entry startup in [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/main-vm.log) and [full native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/main-native.log).
 - [Native build summaries](native-summary.json): Core and main/fixture backend
   have complete native body coverage, no VM fallback and no runtime bridge.
 - [Final source/output fingerprints](source-sha256.json). Whitespace checks passed.
@@ -66,8 +66,8 @@ scroll vertically when their content exceeds the viewport.
 
 | View | Light | Dark / mobile |
 | --- | --- | --- |
-| Resource settings | [Desktop](resources-light.png) | [Dark](resources-dark.png), [375 px](resources-mobile.png) |
-| Temporary preview | [Desktop](preview-light.png) | [Dark](preview-dark.png), [375 px](preview-mobile.png) |
+| Resource settings | [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/resources-light.png) | [Dark](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/resources-dark.png), [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/resources-mobile.png) |
+| Temporary preview | [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/preview-light.png) | [Dark](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/preview-dark.png), [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-resources/preview-mobile.png) |
 
 Reproduce from the repository root:
 

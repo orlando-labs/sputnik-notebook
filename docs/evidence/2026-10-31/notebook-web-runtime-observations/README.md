@@ -32,7 +32,7 @@ SDK/other workspace edits were preserved. No external deployment was performed.
   integers, nested panels, book quotas and bundled bytes. Kind coverage is not
   complete SwiftUI interaction or local filesystem equivalence.
 
-[Current inventory](parity-inventory.json) · [Inventory check](parity-inventory.log) ·
+[Current inventory](parity-inventory.json) · [Inventory check](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/parity-inventory.log) ·
 [Transfer summary](parity-transfer-summary.json) ·
 [Implementation plan](../../../engineering/notebook-web-implementation.md) ·
 [Stage 4i.1 audit snapshot](../../../engineering/notebook-web-parity-audit-2026-10-31.md).
@@ -49,10 +49,10 @@ targets. Tests use the existing local GitHub provider fixture.
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 8/8 | [log](browser-vm-production.log) |
-| VM | Development | 8/8 | [log](browser-vm-development.log) |
-| Full native | Production | 40/40 | [log](browser-native-production.log) |
-| Full native | Development | 8/8 | [log](browser-native-development.log) |
+| VM | Production | 8/8 | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-vm-production.log) |
+| VM | Development | 8/8 | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-vm-development.log) |
+| Full native | Production | 40/40 | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-native-production.log) |
+| Full native | Development | 8/8 | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-native-development.log) |
 
 After fixing runner teardown, all four configurations were repeated with the
 eight new/transfer scenarios: **32 more passes**, **96 browser executions in
@@ -60,8 +60,8 @@ total**. Product sources/assets were unchanged during those runs.
 
 | Backend | Production | Development |
 | --- | --- | --- |
-| VM | [8/8](browser-cleanup-vm-production.log) | [8/8](browser-cleanup-vm-development.log) |
-| Full native | [8/8](browser-cleanup-native-production.log) | [8/8](browser-cleanup-native-development.log) |
+| VM | [8/8](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-cleanup-vm-production.log) | [8/8](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-cleanup-vm-development.log) |
+| Full native | [8/8](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-cleanup-native-production.log) | [8/8](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-cleanup-native-development.log) |
 
 The [real backend/main + independent Core probe](production-probe.json) passes
 all five groups: production SSR/session/provenance/CSRF, >1 MiB exact upload,
@@ -69,26 +69,26 @@ hashed/public vs private paths, HTTP restart during work with same-command
 identity, and Core outage/restart retaining results and positive charged time.
 It checks effective 60-second/64 MiB book limits. This uses a disposable locally
 seeded signed session and a loopback proxy contract, not live GitHub consent,
-actual nginx routing or TLS. See [result](production-probe.log) and
-[process output](production-processes.log).
+actual nginx routing or TLS. See [result](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/production-probe.log) and
+[process output](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/production-processes.log).
 
 Native builds were rebuilt on current Sputnik 1.0.0:
 
-- [Core](core-native-build.log): 1365/1365 native bodies, zero VM fallback.
-- [Actual main](main-native-build.log) and [fixture](fixture-native-build.log):
+- [Core](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/core-native-build.log): 1365/1365 native bodies, zero VM fallback.
+- [Actual main](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/main-native-build.log) and [fixture](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/fixture-native-build.log):
   3222/3222 native bodies each, zero VM fallback.
-- [Summary](native-summary.json), [SDK build](sdk-build.log),
+- [Summary](native-summary.json), [SDK build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/sdk-build.log),
   [identities](identities.json) and [source/binary hashes](source-sha256.json).
   The SDK has existing local changes, so HEAD alone is not its build identity.
-- [App lock migration](package-lock-migration.log) and
-  [Core lock migration](core-lock-migration.log) explicitly record Sputnik 1.0.0.
+- [App lock migration](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/package-lock-migration.log) and
+  [Core lock migration](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/core-lock-migration.log) explicitly record Sputnik 1.0.0.
   Initial legacy locks were rejected as LOCK_LANGUAGE_MISMATCH. No lock check
   was bypassed and no language changes were made for this web implementation.
-- [Core telemetry/protocol checks](core-telemetry.log),
-  [observation unit cases](observation-unit.log),
-  [board editor](board-editor-unit.log), [boards](boards-unit.log) and
-  [duration/chart checks](telemetry-unit.log) pass.
-- [Vue/TypeScript and production build](frontend-build.log) passes with the
+- [Core telemetry/protocol checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/core-telemetry.log),
+  [observation unit cases](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/observation-unit.log),
+  [board editor](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/board-editor-unit.log), [boards](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/boards-unit.log) and
+  [duration/chart checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/telemetry-unit.log) pass.
+- [Vue/TypeScript and production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/frontend-build.log) passes with the
   existing Vite large-chunk warning. Native logs contain SDK/dependency compiler
   deprecation warnings; builds succeed.
 
@@ -98,8 +98,8 @@ viewers have no Run button; an inherited unlimited per-run quota has no ceiling
 label. Fixtures now exercise those existing contracts explicitly. One initial
 OAuth fixture sign-in also failed during concurrent native compilation; its
 cause was not established and no retry loop/assertion weakening was added.
-[Initial log](browser-initial.log), [recheck](browser-initial-recheck.log) and
-[successful corrected run](browser-initial-final.log) are retained. Final complete
+[Initial log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-initial.log), [recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-initial-recheck.log) and
+[successful corrected run](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/browser-initial-final.log) are retained. Final complete
 runs above have no outstanding failures.
 
 ## Process leak and fix
@@ -121,7 +121,7 @@ The production probe uses inherited groups and stops individual HTTP/Core child
 processes explicitly. Production application's independent Core lifetime is
 unchanged, and the real-entry restart test still passes.
 
-[Process cleanup integration](process-cleanup.log) exercises **four cases**, each
+[Process cleanup integration](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/process-cleanup.log) exercises **four cases**, each
 with a real active worker: VM/development and native/production × SIGTERM/SIGKILL.
 All owned processes reach zero: six per VM case, five per native case.
 [Machine-readable result](process-cleanup-summary.json).
@@ -138,10 +138,10 @@ also captures the whole palette viewport; SwiftUI itself is not automated.
 
 | View | Light | Dark |
 | --- | --- | --- |
-| Tasks, 1280 px | [desktop](tasks-light-1280.png) | [desktop](tasks-dark-1280.png) |
-| Tasks, 375 px | [phone](tasks-light-375.png) | [phone](tasks-dark-375.png) |
-| Palette, 1280 px | [desktop](palette-light-1280.png) | [desktop](palette-dark-1280.png) |
-| Palette, 375 px | [phone](palette-light-375.png) | [phone](palette-dark-375.png) |
+| Tasks, 1280 px | [desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/tasks-light-1280.png) | [desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/tasks-dark-1280.png) |
+| Tasks, 375 px | [phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/tasks-light-375.png) | [phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/tasks-dark-375.png) |
+| Palette, 1280 px | [desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/palette-light-1280.png) | [desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/palette-dark-1280.png) |
+| Palette, 375 px | [phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/palette-light-375.png) | [phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-31/notebook-web-runtime-observations/palette-dark-375.png) |
 
 Anonymous public landing/template lifecycle remains Stage 4i.3. Its implemented
 authenticated preview still enforces cumulative/per-run 60-second ceilings.

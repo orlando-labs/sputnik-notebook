@@ -45,10 +45,10 @@ The final source passed all nine scenarios in each mode:
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 9 passed | [log](browser-vm-production.log) |
-| VM | Vite development | 9 passed | [log](browser-vm-development.log) |
-| Full native | Production | 9 passed | [log](browser-native-production.log) |
-| Full native | Vite development | 9 passed | [log](browser-native-development.log) |
+| VM | Production | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-vm-production.log) |
+| VM | Vite development | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-vm-development.log) |
+| Full native | Production | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-native-production.log) |
+| Full native | Vite development | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-native-development.log) |
 
 Scenarios cover actual annotation controls, frame/Hz values, literal text,
 transcripts, classes/Int64, Undo/Redo, byte identity, Apply → Run → reopen,
@@ -62,33 +62,33 @@ remains stopped on return. Tests use installed Chromium 152.0.7977.82.
 
 Additional checks:
 
-- [Analysis unit tests](analysis-unit.log): known 1 kHz peak for FFT 256–4096,
+- [Analysis unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/analysis-unit.log): known 1 kHz peak for FFT 256–4096,
   0/−6.0206 dBFS, DC/Nyquist, plasma endpoints, bounded STFT, impulse waveform
   preservation, stereo cancellation, reverse frame/Hz geometry, transcript,
   schema, Int64 and invalid bounds.
-- [Shared worker](worker-media.log): exact managed bytes and identity,
+- [Shared worker](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/worker-media.log): exact managed bytes and identity,
   source-rate decode, audio/image annotation validation, mismatched metadata,
   schema, channel, fractional frames and Nyquist bounds, Clear and size bounds.
-- [Core audio contracts](core-contracts.log): native file/input/output sources,
+- [Core audio contracts](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/core-contracts.log): native file/input/output sources,
   schema/transcript policy, immutable Apply, stale identities and reopening.
-- [Board editor unit tests](board-editor-unit.log) and
-  [frontend typecheck/production build](frontend-build.log) passed. The existing
+- [Board editor unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/board-editor-unit.log) and
+  [frontend typecheck/production build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/frontend-build.log) passed. The existing
   advisory about a main chunk exceeding 500 kB remains non-fatal.
 - [Native build summary](native-summary.json): Core 1357/1357 native code bodies,
   fixture/main 3134/3134, zero VM fallback.
-- [Adjacent regression run](browser-regressions.log): 33 passed. The 12 capture
+- [Adjacent regression run](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-regressions.log): 33 passed. The 12 capture
   tests did not start because their file-specific launchOptions replaced the
   configured Chromium path. The test now preserves that path without changing
-  assertions. [Capture recheck](browser-capture-recheck.log): 11 passed, including
+  assertions. [Capture recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-capture-recheck.log): 11 passed, including
   real fake-device capture, the complete 30-second cap, cleanup, image labels,
   exact attributes, source replacement and revoked writes; the remaining header
   test stopped during OAuth fixture login before reaching its assertions.
-  Its [isolated recheck](browser-policy-recheck.log) passed. Together all 45
+  Its [isolated recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/browser-policy-recheck.log) passed. Together all 45
   adjacent scenarios passed, including public 60-second/profile ceilings,
   resource policies, file/audio inputs and board design.
-- [Initial broader Core run](core-regressions-initial.log) passed worker-host
+- [Initial broader Core run](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/core-regressions-initial.log) passed worker-host
   and C++ annotation contracts; the sandboxed macOS UI test could not open the
-  designer class editor. Its [system-UI recheck](macos-recheck.log) passed, covering
+  designer class editor. Its [system-UI recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/macos-recheck.log) passed, covering
   native FFT/dBFS, exact fields, source snapshots, Apply, worker/history and themes.
 - git diff --check and changed-file whitespace/link checks passed.
 
@@ -106,8 +106,8 @@ phone without horizontal overflow.
 
 | Light | Dark |
 | --- | --- |
-| [Desktop](audio-annotations-light-1280.png) | [Desktop](audio-annotations-dark-1280.png) |
-| [Phone](audio-annotations-light-375.png) | [Phone](audio-annotations-dark-375.png) |
+| [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/audio-annotations-light-1280.png) | [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/audio-annotations-dark-1280.png) |
+| [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/audio-annotations-light-375.png) | [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-audio-annotations/audio-annotations-dark-375.png) |
 
 ## Reproduce and scope
 

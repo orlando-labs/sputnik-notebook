@@ -44,10 +44,10 @@ below is part of the result.
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 9 passed | [log](browser-vm-production.log) |
-| VM | Vite development | 9 passed | [log](browser-vm-development.log) |
-| Full native | Production | 9 passed | [log](browser-native-production.log) |
-| Full native | Vite development | 9 passed | [log](browser-native-development.log) |
+| VM | Production | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/browser-vm-production.log) |
+| VM | Vite development | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/browser-vm-development.log) |
+| Full native | Production | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/browser-native-production.log) |
+| Full native | Vite development | 9 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/browser-native-development.log) |
 
 Scenarios cover exact Int64/local values and immutable content after label edits,
 snapshot export/source inspection, board entry/comparison/CSV, metadata conflicts
@@ -60,16 +60,16 @@ separate scenarios do not occupy the server's eight-worker limit.
 
 Additional checks:
 
-- [Pure history checks](unit.log): exact integer/decimal/exponent deltas, missing
+- [Pure history checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/unit.log): exact integer/decimal/exponent deltas, missing
   values, CSV escaping, typed restore validation and nested file-binding exclusion.
-- [Board editor checks](board-unit.log), [adjacent controls checks](controls-unit.log)
-  and [frontend typecheck/build](frontend.log) passed. Bundle-size advisory remains.
+- [Board editor checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/board-unit.log), [adjacent controls checks](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/controls-unit.log)
+  and [frontend typecheck/build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/frontend.log) passed. Bundle-size advisory remains.
 - [Native build summary](native-summary.json): Core 1365/1365 and web fixture/main 3219/3219 bodies require full
   native coverage with zero VM fallback; Core uses the current SDK, fixture and
   backend/main use the explicit compatible web compiler.
-- Existing Core [receipt/retention](policy-0.log) and
-  [bounded registry/pagination](policy-1.log) regression tests passed.
-- [33 adjacent browser regressions](regressions.log) passed: resources/public limits,
+- Existing Core [receipt/retention](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/policy-0.log) and
+  [bounded registry/pagination](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/policy-1.log) regression tests passed.
+- [33 adjacent browser regressions](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/regressions.log) passed: resources/public limits,
   environments/worker settings, selection/date/preset controls and Board Designer.
 - Light/dark desktop/phone screenshots and comparison were inspected. Dialog
   overflow is checked at phone width.
@@ -78,13 +78,13 @@ Additional checks:
 Preliminary runs found a nested SQLite transaction-mode error in explicit deletion;
 the outer transaction now starts in immediate mode. Exact select labels were made
 explicit for accessible controls. No arbitrary delay, sign-in retry or assertion
-removal was used. A focused [delete/pin recheck](delete-check.log) also passed.
+removal was used. A focused [delete/pin recheck](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/delete-check.log) also passed.
 
 ## SDK qualification
 
 The newest workspace SDK still fails during web startup with a callback arity
 ArgumentError at database.s:20 before notebook routes are available. See the
-[probe](current-sdk-gate.log), [startup trace](current-sdk-startup.log) and
+[probe](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/current-sdk-gate.log), [startup trace](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/current-sdk-startup.log) and
 [compiler/dependency identities](sdk-compatibility.json). This stage changes no SDK
 or sibling dependency sources and does not report the newest SDK as web compatible.
 The browser matrix and web native builds explicitly select isolated SDK 3eb0f05;
@@ -118,9 +118,9 @@ The next plan slice is the cross-platform examples/parity and deployment audit.
 
 | Light | Dark |
 | --- | --- |
-| [Desktop](history-light-1280.png) | [Desktop](history-dark-1280.png) |
-| [Phone](history-light-375.png) | [Phone](history-dark-375.png) |
+| [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/history-light-1280.png) | [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/history-dark-1280.png) |
+| [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/history-light-375.png) | [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/history-dark-375.png) |
 
-[Comparison](comparison.png) · [Source and binary hashes](source-sha256.json) ·
+[Comparison](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-run-history/comparison.png) · [Source and binary hashes](source-sha256.json) ·
 [Plan](../../../engineering/notebook-web-implementation.md) ·
 [Resource contract](../../../engineering/notebook-resource-policies.md)

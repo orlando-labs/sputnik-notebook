@@ -52,10 +52,10 @@ All 50 scenarios passed in each configuration: **200 full-suite passes**.
 
 | Backend | Assets | Result |
 | --- | --- | --- |
-| VM | Production | [50 passed](browser-vm-production.log) |
-| VM | Development + HMR | [50 passed](browser-vm-development.log) |
-| Full native | Production | [50 passed](browser-native-production.log) |
-| Full native | Development + HMR | [50 passed](browser-native-development.log) |
+| VM | Production | [50 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/browser-vm-production.log) |
+| VM | Development + HMR | [50 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/browser-vm-development.log) |
+| Full native | Production | [50 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/browser-native-production.log) |
+| Full native | Development + HMR | [50 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/browser-native-development.log) |
 
 The five new scenarios cover numeric/private/missing bindings, exact Int64,
 settings validation and cancel/save, unknown component/settings metadata, a
@@ -64,12 +64,12 @@ unclaimed channels, multi-series live updates/legend/CSV, reload without replay,
 source collapse, failed/history results, frozen binding changes and reader ACLs.
 The pre-existing image download/figure tests also pass with default save enabled.
 
-- [Display unit tests](displays-unit.log): formatting, exact tokens, large Float
+- [Display unit tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/displays-unit.log): formatting, exact tokens, large Float
   serialization, source ownership, bounds and extension preservation.
-- [Telemetry tests](telemetry-test.log) and [input conversion tests](inputs-test.log).
-- [Vue/TypeScript and Vite build](frontend-build.log).
-- [Shared core package boundary/direct API](core-api.log).
-- Real application startup: [VM](main-entry-vm.log), [native](main-entry-native.log).
+- [Telemetry tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/telemetry-test.log) and [input conversion tests](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/inputs-test.log).
+- [Vue/TypeScript and Vite build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/frontend-build.log).
+- [Shared core package boundary/direct API](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/core-api.log).
+- Real application startup: [VM](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/main-entry-vm.log), [native](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/main-entry-native.log).
 - Both [main](main-native-build.json) and [fixture](fixture-native-build.json)
   use `--target native --require-full-native`: **2964 native bodies each**, full
   body coverage, VM independence, no runtime bridge and zero fallback.
@@ -80,10 +80,10 @@ including horizontal overflow checks and visual inspection of screenshots:
 
 | View | Light | Dark |
 | --- | --- | --- |
-| Cell, desktop | [1280 px](cell-displays-light-1280.png) | [1280 px](cell-displays-dark-1280.png) |
-| Cell, mobile | [375 px](cell-displays-light-375.png) | [375 px](cell-displays-dark-375.png) |
-| Settings, desktop | [1280 px](cell-display-settings-light-1280.png) | [1280 px](cell-display-settings-dark-1280.png) |
-| Settings, mobile | [375 px](cell-display-settings-light-375.png) | [375 px](cell-display-settings-dark-375.png) |
+| Cell, desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-displays-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-displays-dark-1280.png) |
+| Cell, mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-displays-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-displays-dark-375.png) |
+| Settings, desktop | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-display-settings-light-1280.png) | [1280 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-display-settings-dark-1280.png) |
+| Settings, mobile | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-display-settings-light-375.png) | [375 px](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-28/notebook-web-cell-displays/cell-display-settings-dark-375.png) |
 
 The fixture preview at `http://127.0.0.1:3010` was refreshed with its database and
 external core preserved. Page and both current assets returned HTTP 200:

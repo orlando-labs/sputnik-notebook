@@ -33,10 +33,10 @@ The ten browser scenarios passed in all four supported fixture configurations:
 
 | Backend | Assets | Result | Log |
 | --- | --- | --- | --- |
-| VM | Production | 10 passed | [log](browser-vm-production.log) |
-| VM | Development + HMR | 10 passed | [log](browser-vm-development.log) |
-| Existing native fixture | Production | 10 passed | [log](browser-native-production.log) |
-| Existing native fixture | Development + HMR | 10 passed | [log](browser-native-development.log) |
+| VM | Production | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/browser-vm-production.log) |
+| VM | Development + HMR | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/browser-vm-development.log) |
+| Existing native fixture | Production | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/browser-native-production.log) |
+| Existing native fixture | Development + HMR | 10 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/browser-native-development.log) |
 
 Coverage includes SSR/assets, CSRF/session/logout, creation/rename/reload,
 private catalog/ACL/revocation, failed OAuth, library state/search/sort/refresh,
@@ -63,9 +63,9 @@ reviewed the light desktop library/project, dark mobile library/project and
 the creation dialog. Browser checks also capture 200-character title layouts
 under `apps/notebook-web/build/welcome-*.png`.
 
-- [Welcome, light](welcome-light.png), [dark](welcome-dark.png),
-  [dark mobile](welcome-dark-mobile.png).
-- [Guest](guest-light.png), [empty library](empty-library-light.png),
-  [New Notebook dialog](new-notebook-light.png).
-- [Project metadata, light](project-light.png),
-  [project metadata, dark mobile](project-dark-mobile.png).
+- [Welcome, light](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/welcome-light.png), [dark](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/welcome-dark.png),
+  [dark mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/welcome-dark-mobile.png).
+- [Guest](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/guest-light.png), [empty library](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/empty-library-light.png),
+  [New Notebook dialog](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/new-notebook-light.png).
+- [Project metadata, light](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/project-light.png),
+  [project metadata, dark mobile](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-27/notebook-web-welcome/project-dark-mobile.png).

@@ -41,10 +41,10 @@ current workspace SDK. The qualification below is part of these results.
 
 | Backend | Assets | Operator policy | Result | Log |
 | --- | --- | --- | --- | --- |
-| VM | Production | Preparation + two grants enabled | 6 passed | [log](browser-vm-production.log) |
-| VM | Vite development | Default, preparation disabled | 5 passed; 1 intentional skip | [log](browser-vm-development.log) |
-| Full native | Production | Preparation + two grants enabled | 6 passed | [log](browser-native-production.log) |
-| Full native | Vite development | Default, preparation disabled | 5 passed; 1 intentional skip | [log](browser-native-development.log) |
+| VM | Production | Preparation + two grants enabled | 6 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/browser-vm-production.log) |
+| VM | Vite development | Default, preparation disabled | 5 passed; 1 intentional skip | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/browser-vm-development.log) |
+| Full native | Production | Preparation + two grants enabled | 6 passed | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/browser-native-production.log) |
+| Full native | Vite development | Default, preparation disabled | 5 passed; 1 intentional skip | [log](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/browser-native-development.log) |
 
 All 22 applicable checks passed. The skipped scenario creates a real Python venv
 and is exercised in both enabled production configurations. Default configurations
@@ -58,17 +58,17 @@ temporary-session restrictions. Initial uninitialized sheets remain idle.
 
 Additional checks:
 
-- [Frontend typecheck/build](frontend.log) passed. The existing bundle-size
+- [Frontend typecheck/build](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/frontend.log) passed. The existing bundle-size
   advisory remains non-fatal.
 - [Native summary](native-summary.json): Core 1359/1359 native bodies; fixture
   and real backend/main 3186/3186; zero VM fallback. All builds require full native.
-- [Existing Core generation/restart/log test](core-regression.log) passed on the
+- [Existing Core generation/restart/log test](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/core-regression.log) passed on the
   final Core. It covers generation reuse, restart, failure and retained logs.
-- [15 adjacent browser regressions](regressions.log) passed, covering shared
+- [15 adjacent browser regressions](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/regressions.log) passed, covering shared
   selection, dates/presets, media binding, resource policies and public 60 seconds.
-  An [initial run](regressions-initial.log) had 14 passes and one application-load
+  An [initial run](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/regressions-initial.log) had 14 passes and one application-load
   timeout because assets were rebuilt while its server was running. The unchanged
-  carousel case [passed alone](carousel-recheck.log); the final complete run used
+  carousel case [passed alone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/carousel-recheck.log); the final complete run used
   stable assets and passed all 15. No retry loop or assertion removal was added.
 - Desktop/phone and light/dark screenshots were inspected; ready-generation
   controls also assert no dialog overflow at phone width.
@@ -79,7 +79,7 @@ Additional checks:
 The workspace SDK is now 1b5bbfa and the prior namespace/Orbit startup failure has
 changed after upstream updates. A fresh-cache probe still fails at application
 startup with callback arity ArgumentError, before notebook routes are available.
-See [probe](current-sdk-gate.log), [startup trace](current-sdk-startup.log) and
+See [probe](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/current-sdk-gate.log), [startup trace](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/current-sdk-startup.log) and
 [compiler/dependency identities](sdk-compatibility.json).
 
 This stage changes no SDK or sibling dependency sources. It does not report the
@@ -112,10 +112,10 @@ inspection and experiment comparison remain Stage 4h.2.
 
 | Light | Dark |
 | --- | --- |
-| [Desktop](environments-light-1280.png) | [Desktop](environments-dark-1280.png) |
-| [Phone](environments-light-375.png) | [Phone](environments-dark-375.png) |
+| [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/environments-light-1280.png) | [Desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/environments-dark-1280.png) |
+| [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/environments-light-375.png) | [Phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/environments-dark-375.png) |
 
-[Ready generation](environment-ready.png) · [Ready generation on phone](environment-ready-phone.png) ·
+[Ready generation](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/environment-ready.png) · [Ready generation on phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-30/notebook-web-environments/environment-ready-phone.png) ·
 [Source and binary hashes](source-sha256.json) ·
 [Plan](../../../engineering/notebook-web-implementation.md) ·
 [Resource contract](../../../engineering/notebook-resource-policies.md)

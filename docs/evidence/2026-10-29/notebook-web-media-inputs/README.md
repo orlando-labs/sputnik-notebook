@@ -52,17 +52,17 @@ run. Recording, annotators and remaining palette controls are later 4g.2 slices.
 
 | Check | Result |
 | --- | --- |
-| Media matrix, VM production | [12 passed](browser-vm-production.log) |
-| Media matrix, VM Vite | [12 passed](browser-vm-development.log) |
-| Media matrix, native production | [12 passed](browser-native-production.log) |
-| Media matrix, native Vite | [12 passed](browser-native-development.log) |
-| Final integration refinements, native production | [4 passed](browser-final-integration.log) |
-| Shared pure worker media transaction | [Passed](worker-media-test.log) |
-| Existing Core worker-host and audio suites | [Passed](core-regressions.log) |
-| Board authoring pure checks | [Passed](board-editor-unit.log) |
-| Type checking and production frontend | [Passed](frontend-build.log) |
-| Broader browser regression group | [37 passed; one OAuth-fixture failure](browser-regressions.log) |
-| That board scenario, isolated retry | [1 passed](browser-board-recheck.log) |
+| Media matrix, VM production | [12 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-vm-production.log) |
+| Media matrix, VM Vite | [12 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-vm-development.log) |
+| Media matrix, native production | [12 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-native-production.log) |
+| Media matrix, native Vite | [12 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-native-development.log) |
+| Final integration refinements, native production | [4 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-final-integration.log) |
+| Shared pure worker media transaction | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/worker-media-test.log) |
+| Existing Core worker-host and audio suites | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/core-regressions.log) |
+| Board authoring pure checks | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/board-editor-unit.log) |
+| Type checking and production frontend | [Passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/frontend-build.log) |
+| Broader browser regression group | [37 passed; one OAuth-fixture failure](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-regressions.log) |
+| That board scenario, isolated retry | [1 passed](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/browser-board-recheck.log) |
 
 The matrix covers inert drafts, exact file bytes and UTF-8 preview, first accept,
 replacement in the same runtime, reload/clear, AudioTrack input, image append/
@@ -100,12 +100,12 @@ were not run. The frontend build passes with Vite's main-chunk size advisory
 
 ## Visual evidence
 
-- [Draft file and text preview](media-file-draft.png)
-- [Accepted image](media-accepted-image.png)
-- [Accepted audio, light desktop](media-inputs-light-1280.png)
-- [Accepted audio, dark desktop](media-inputs-dark-1280.png)
-- [Accepted audio, light phone](media-inputs-light-375.png)
-- [Accepted audio, dark phone](media-inputs-dark-375.png)
+- [Draft file and text preview](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/media-file-draft.png)
+- [Accepted image](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/media-accepted-image.png)
+- [Accepted audio, light desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/media-inputs-light-1280.png)
+- [Accepted audio, dark desktop](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/media-inputs-dark-1280.png)
+- [Accepted audio, light phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/media-inputs-light-375.png)
+- [Accepted audio, dark phone](https://github.com/orlando-labs/sputnik-notebook/blob/0537fa6c4364ba52e6e31185b93478e1d0241c4e/docs/evidence/2026-10-29/notebook-web-media-inputs/media-inputs-dark-375.png)
 
 ## Reproduce
 
