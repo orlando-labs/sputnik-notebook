@@ -53,8 +53,9 @@ COPY --from=test /opt/pcre2 /opt/pcre2
 COPY --from=test /src/sputnik-lang /src/sputnik-lang
 COPY --from=test /src/sputnik-notebook/build/sputnik-notebook-remote /usr/local/bin/
 COPY --from=test /src/sputnik-notebook/build/sputnik-notebook-worker /usr/local/bin/
-COPY --from=test /src/sputnik-notebook/tools/notebook-remote/docker-healthcheck /usr/local/bin/sputnik-notebook-healthcheck
+COPY --from=test --chmod=0755 /src/sputnik-notebook/tools/notebook-remote/docker-healthcheck /usr/local/bin/sputnik-notebook-healthcheck
 RUN ln -s /src/sputnik-lang/build/sputnik /usr/local/bin/sputnik \
+    && chmod -R a+rX /src/sputnik-lang \
     && mkdir -p /var/lib/sputnik-notebook /var/lib/sputnik-packages /var/cache/sputnik \
     && chown -R sputnik:sputnik /var/lib/sputnik-notebook /var/lib/sputnik-packages /var/cache/sputnik
 ENV HOME=/home/sputnik MALLOC_ARENA_MAX=2 \
