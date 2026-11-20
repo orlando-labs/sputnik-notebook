@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const starter = 'message = "Hello, Sputnik!"\nmessage\n'
@@ -73,6 +73,19 @@ test('guest opens the full book inertly, adds a sheet, edits, runs and exports i
   expect((await request(page, endpoint(copy.session_id) + '/notebook')).status()).toBe(404)
   await open(page, false)
   await expect(workspace(page).getByRole('navigation', { name: 'Sheets' }).getByRole('button', { name: /Experiment/ })).toHaveCount(0)
+  await close(page)
+})
+
+test('the editor preserves and executes Sputnik 1.1 indexing on the worker', async ({ page }) => {
+  await open(page)
+  const program = await readFile(new URL('../../test/language_1_1.s', import.meta.url), 'utf8')
+  await edit(page, program)
+  await expect(source(page)).toHaveValue(program)
+  const operators = workspace(page).locator('.code-highlight .syntax-operator')
+  await expect(operators.filter({ hasText: /^\.\.\.$/ })).toHaveCount(1)
+  await expect(operators.filter({ hasText: /^\?$/ })).toHaveCount(2)
+  await runAll(page).click()
+  await expect(workspace(page).getByLabel('Cell result', { exact: true })).toHaveText('42', { timeout: 15000 })
   await close(page)
 })
 

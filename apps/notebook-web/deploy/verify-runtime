@@ -15,6 +15,7 @@ trap 'exit 130' INT
 ! command -v python3
 ! command -v python
 ! command -v node
+test "$(/usr/local/bin/sputnik --version)" = "sputnik 1.1.0"
 export SPUTNIK_PKG_HOME="$verify_root/packages" SPUTNIK_VM_CACHE="$verify_root/vm"
 export SPUTNIK_NATIVE_RT_CACHE="$verify_root/native-runtime" SPUTNIK_NATIVE_EXT_CACHE="$verify_root/native-extensions"
 export ORBIT_ORIGIN=https://notebook.example.test ORBIT_PORT=3000
@@ -45,6 +46,7 @@ probe() {
   /usr/local/bin/sputnik run /opt/notebook-verification/deployment_probe.s \
     --grant net.connect --grant fs.read --grant fs.write --grant fs.metadata --grant random.secure --grant time.now -- \
     --origin "$ORBIT_ORIGIN" --connect-origin http://127.0.0.1:3000 --allow-http-loopback \
+    --language-source /opt/notebook-verification/language_1_1.s \
     --phase "$1" --state "$verify_root/visitor.json" --report "/tmp/notebook-runtime-evidence/$1.json"
 }
 start_core
@@ -61,5 +63,6 @@ start_core
 probe verify
 cp /tmp/notebook-runtime-evidence/verify.json /tmp/notebook-runtime-evidence/core-restart.json
 sha256sum /opt/notebook-verification/deployment_probe.s /opt/notebook-verification/verify-runtime \
-  /opt/notebook-verification/core-policy.json > /tmp/notebook-runtime-evidence/verification-sources.sha256
+  /opt/notebook-verification/core-policy.json /opt/notebook-verification/language_1_1.s \
+  > /tmp/notebook-runtime-evidence/verification-sources.sha256
 echo 'PASS Python/Node-free runtime: real anonymous execution, HTTP/Core restart, fail-closed readiness and retained quota'

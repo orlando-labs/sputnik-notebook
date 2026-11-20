@@ -1,11 +1,12 @@
-ARG SDK_IMAGE=sputnik-release-sdk:1.0.0
+ARG SDK_IMAGE=sputnik-release-sdk:1.1.0
 FROM ${SDK_IMAGE} AS native
 ARG BUILD_JOBS=16
 ENV CXX=clang++-19 SPUTNIK_NATIVE_CXX=clang++-19 SPUTNIK_NATIVE_JOBS=8 \
     SPUTNIK_NATIVE_RT_JOBS=8 PKG_CONFIG_PATH=/opt/pcre2/lib/pkgconfig LD_LIBRARY_PATH=/opt/pcre2/lib
 WORKDIR /src
 COPY sputnik-lang/ sputnik-lang/
-RUN make -C sputnik-lang -j${BUILD_JOBS} build/sputnik
+RUN make -C sputnik-lang -j${BUILD_JOBS} build/sputnik \
+    && test "$(sputnik-lang/build/sputnik --version)" = "sputnik 1.1.0"
 RUN make -C sputnik-lang -j${BUILD_JOBS} test-argparser-environment
 COPY sqlite3/ sqlite3/
 COPY orm/ orm/
@@ -60,6 +61,7 @@ COPY sputnik-notebook/apps/notebook-web/assets/ /opt/notebook-web/assets/
 COPY --from=frontend /frontend/dist/ /opt/notebook-web/frontend/dist/
 COPY sputnik-notebook/apps/notebook-web/deploy/healthcheck /usr/local/bin/notebook-web-healthcheck
 RUN ln -s /src/sputnik-lang/build/sputnik /usr/local/bin/sputnik \
+    && chmod -R a+rX /src/sputnik-lang \
     && chmod 0755 /usr/local/bin/notebook-demo-worker \
     && mkdir -p /var/lib/notebook-core /var/lib/notebook-web /var/lib/notebook-packages /var/cache/notebook \
     && chown -R notebook:notebook /var/lib/notebook-core /var/lib/notebook-web /var/lib/notebook-packages /var/cache/notebook

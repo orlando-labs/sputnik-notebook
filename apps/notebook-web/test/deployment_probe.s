@@ -48,6 +48,7 @@ def main():
   parser.arg("--connect-origin")
   parser.arg("--state", required: true)
   parser.arg("--phase", choices: ["begin", "verify"], required: true)
+  parser.arg("--language-source")
   parser.arg("--report", required: true)
   parser.flag("--allow-http-loopback")
   args = parser.parse_or_raise
@@ -72,7 +73,8 @@ def main():
       notebook = visitor.request(base + "/notebook")[:notebook]
       document = Json.parse(notebook[:document])
       check(document[:sheets].count > 1 and document[:boards].present?, "public starter is a full notebook with a board")
-      document[:sheets][0][:cells][0][:source] = "import task\ntask.sleep(300)\n42\n"
+      source = if args[:language_source] then fs.read_text(args[:language_source], limit: 65536) else "42\n"
+      document[:sheets][0][:cells][0][:source] = "import task\ntask.sleep(300)\n" + source
       saved = visitor.request(base + "/notebook", method: "PUT", data: {command_id: "save_" + SecureRandom.hex(16), base_revision: notebook[:revision], document: Json.generate(document)})[:notebook]
       run = visitor.request(base + "/execution/runs", method: "POST", data: {command_id: "run_" + SecureRandom.hex(16), revision: saved[:revision], sheet_id: "main", cell_id: "1", action: "run_all"})[:run]
       final = null

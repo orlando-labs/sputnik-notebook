@@ -19,15 +19,15 @@ consent acceptance. Review operator quotas before enabling private workspaces.
 ## Image
 
 Use [Dockerfile](Dockerfile) with the sibling context from
-`sputnik-notebook/tools/container-context`. The builder already has the current
-Sputnik 1.0.0 SDK image `sputnik-release-sdk:1.0.0`. If unavailable, the Notebook
-root Dockerfile's `sdk` target can build a suitable SDK base from that context;
-pass its tag as SDK_IMAGE. The build checks current SDK sources, requires full
+`sputnik-notebook/tools/container-context`. Build `sputnik-release-sdk:1.1.0`
+with the `sdk` target in the Notebook root Dockerfile. The web image checks that
+the rebuilt SDK reports Sputnik 1.1.0 and requires full
 native Core/web/operator binaries, runs the Sputnik public-session integration
 suite, and builds frontend assets with Node in a separate build stage. Python
 and Node are not installed in the runtime image.
 
 ```sh
+docker build --target sdk -f sputnik-notebook/Dockerfile -t sputnik-release-sdk:1.1.0 .
 docker build --build-arg BUILD_JOBS=16 \
   -f sputnik-notebook/apps/notebook-web/deploy/Dockerfile \
   -t docker.orlando-labs.com/sputnik-notebook-web:UNIQUE_TAG .
@@ -125,7 +125,8 @@ NOTEBOOK_WEB_PROBE_NGINX=/absolute/path/to/nginx \
 It uses an explicitly trusted ephemeral certificate, tests the actual nginx
 example and restores stopped data at original paths. It does not establish
 external GitHub consent. `test/deployment_probe.s` creates an anonymous visitor,
-executes real work and writes only non-secret counters to its report; its 0600
+executes the Sputnik 1.1 indexing fixture when passed with `--language-source`
+and writes only non-secret counters to its report. Its 0600
 private state file enables a separate verify phase after restart/restore. HTTPS
 verification stays enabled. The explicit loopback override is for an isolated
 container preflight before publishing the edge route.

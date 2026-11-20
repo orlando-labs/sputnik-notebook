@@ -938,7 +938,9 @@ The palette/designer stages these tools through ordinary notebook Save and
 preserves unknown settings. Viewing, changing filters, copying, exporting and
 previewing never starts a run, worker or environment.
 
-The current SDK reports Sputnik 1.0.0. Existing legacy locks need an explicit
+The current SDK reports Sputnik 1.1.0. The editor and worker support
+comma-separated indices such as `items[0, 2, ?6]` and integer range indices
+such as `items[1...3]`. Existing legacy locks need an explicit
 language-version migration using sputnik pkg lock backend/main.s here and
 sputnik pkg lock sputnik.build.json from tools/notebook-remote. Normal builds
 and test runners use the sibling SDK without a compiler override.
