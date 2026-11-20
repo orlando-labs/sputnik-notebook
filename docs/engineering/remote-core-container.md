@@ -1,6 +1,6 @@
 # Remote core in Docker
 
-The image includes Sputnik 1.0.0, the native worker and the remote core. `--mode
+The image includes Sputnik 1.1.0, the native worker and the remote core. `--mode
 serve` supervises the execution agent and HTTP gateway, forwards termination and
 stops the other child if either fails. `--host` controls the HTTP listen address;
 its default is `127.0.0.1`, and the image uses `0.0.0.0` inside the container.
@@ -17,9 +17,9 @@ Start the service in one command, using persistent directories owned by your use
 tools/notebook-remote/run-container --state ./state --packages ./packages --cache ./cache
 ```
 
-The default image is `docker.orlando-labs.com/sputnik-remote-core:20261102-1.0.0`.
+The default image is `docker.orlando-labs.com/sputnik-remote-core:20261120-1.1.0`.
 Its published manifest digest is
-`sha256:8dbdbe80240a57ac71a2db46a8b36d308dad8b499b92df190f8a096f8392030e`.
+`sha256:1fbc1ac2d65f9612a615577c81266f1d86d1835b4ab03ace4ad4ebe5e146571b`.
 Authenticate with `docker login docker.orlando-labs.com` before a fresh pull.
 The host port defaults to `127.0.0.1:18765`. Retrieve the bearer token from
 `state/token`; it survives image replacement and restarts. Set `--bind` to change
@@ -67,14 +67,20 @@ Build and publish from current sibling checkouts:
 tools/container-context
 mkdir -p .build/docker-context
 tar -xzf .build/container-context.tar.gz -C .build/docker-context
-docker build -f .build/docker-context/sputnik-notebook/Dockerfile -t docker.orlando-labs.com/sputnik-remote-core:20261102-1.0.0 .build/docker-context
-docker push docker.orlando-labs.com/sputnik-remote-core:20261102-1.0.0
+docker build -f .build/docker-context/sputnik-notebook/Dockerfile -t docker.orlando-labs.com/sputnik-remote-core:20261120-1.1.0 .build/docker-context
+docker push docker.orlando-labs.com/sputnik-remote-core:20261120-1.1.0
 ```
 
 The build runs service lifecycle and full remote API integration tests before
 producing the runtime image. Docker's health check uses the persisted token
 without putting it in process arguments. Use `docker logs`, `docker inspect`
 and `docker restart sputnik-remote-core` to operate the service.
+
+The 20261120 image was deployed to CUDA host 22176 and ROCm host 22015. The
+isolated candidates and both production containers passed health checks and
+authenticated Notebook worker execution. The rollout compared project heads,
+run history and grants before and after deployment and verified the persisted
+tokens. Each host retains its pre-upgrade state backup and rollback container.
 
 The 20261102 image includes the shared Core extraction and the five remote
 desktop action fixes, with targeted restart and shared history capabilities.
