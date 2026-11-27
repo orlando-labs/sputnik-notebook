@@ -25,11 +25,12 @@ export const sheetRun = (run: RunSummary) => ['run', 'run_all', 'inputs', 'watch
 export interface CellResult extends RichCell {
   result_format?: ResultFormat | null
   id: string; source: string | null; ok: boolean; dirty: boolean; result: string; error: string
-  output: { stream: string; text: string }[]
+  output: { stream: string; text: string; source_file?: string; source_line?: number }[]
   metrics: { name: string; value: string | null }[]
   text_values?: PublishedText[]; diagnostics?: CodeDiagnostic[]; diagnostics_truncated?: boolean
 }
 export interface CellPresentation {
+  previous_run?: boolean
   result_format?: ResultFormat | null; result_table?: TableSnapshot | null; revision?: string
   result: string; error: string; output: CellResult['output']; ok: boolean; metrics: CellResult['metrics']
   stale: boolean; running: boolean; active: boolean; rich: RichCell; identity: string
@@ -67,6 +68,8 @@ export function useExecution(accountId: string, project: () => Project, document
   const registry = ref<Registry | null>(null)
   const details = ref<Record<string, RunResult>>({})
   const detailOrder: string[] = [] // Media snapshots are bounded; retain at most three runs.
+  const savedCells = ref<Record<string, { run: RunSummary; value: CellResult }>>({})
+  let savedSignature = ''
   const selectedHistory = ref('')
   const historyRuns = ref<RunSummary[]>([]), historyBefore = ref<string | null>(null), historyLoaded = ref(false), historyBusy = ref(false), historyError = ref('')
   const selectedInvocation = ref('')
@@ -78,6 +81,7 @@ export function useExecution(accountId: string, project: () => Project, document
   const requestBusy = ref(false)
   const connected = ref(false)
   const error = ref('')
+  const artifactError = ref('')
   const connectionError = ref('')
   const accessLost = ref(false)
   let disposed = false
@@ -132,7 +136,7 @@ export function useExecution(accountId: string, project: () => Project, document
     try { if (command) sessionStorage.setItem(storageKey, JSON.stringify(command)); else sessionStorage.removeItem(storageKey) }
     catch { /* Read-only registry recovery also works without browser storage. */ }
   }
-  async function resultFor(run: RunSummary) {
+  async function resultFor(run: Pick<RunSummary, 'id'>) {
     const version = generation
     const cached = details.value[run.id]
     if (cached && terminal(cached.state) && !cached.rich_error) return cached
@@ -146,6 +150,42 @@ export function useExecution(accountId: string, project: () => Project, document
       while (detailOrder.length > 3) delete details.value[detailOrder.shift()!]
     }
     return response.run
+  }
+  async function loadSavedResults() {
+    const sheet = activeSheet.value, version = generation
+    if (!document.value || !sheet) return
+    if (document.value?.retain_cell_results === false) { savedCells.value = {}; savedSignature = ''; return }
+    const response = await api<{ artifacts: { cell: string; run: string; revision: string }[] }>(`${base}/artifacts?sheet_id=${encodeURIComponent(sheet)}`, 'GET', undefined, readController.signal)
+    if (disposed || version !== generation || sheet !== activeSheet.value) return
+    if (!Array.isArray(response.artifacts) || response.artifacts.length > 4096) throw new Error('Invalid saved output index.')
+    const signature = JSON.stringify([sheet, revision.value, response.artifacts])
+    if (signature === savedSignature) return
+    const cells = new Set(document.value?.sheets.find(s => s.id === sheet)?.cells.filter(c => c.kind === 'code').map(c => c.id))
+    const next: typeof savedCells.value = {}, loaded = new Map<string, RunResult>()
+    let bytes = 0
+    for (const head of response.artifacts) {
+      if (!cells.has(head.cell)) continue
+      const existing = savedCells.value[head.cell]
+      if (existing?.run.id === head.run && existing.run.sheet_id === sheet) {
+        const size = JSON.stringify(existing.value).length
+        if (bytes + size <= 32 * 1024 * 1024) { bytes += size; next[head.cell] = existing }
+        continue
+      }
+      const result = loaded.get(head.run) || await resultFor({ id: head.run })
+      if (result.rich_error) throw new Error(result.rich_error)
+      loaded.set(head.run, result)
+      if (result.sheet_id !== sheet || !sheetRun(result) || !terminal(result.state)) continue
+      const value = result.cells.find(cell => cell.id === head.cell && cell.ok && !cell.dirty)
+      if (!value) continue
+      const size = JSON.stringify(value).length
+      if (bytes + size > 32 * 1024 * 1024) continue
+      bytes += size
+      next[head.cell] = { run: { id: result.id, revision: result.revision, sheet_id: result.sheet_id, cell_id: result.cell_id,
+        action: result.action, input_version: result.input_version, runtime_epoch: result.runtime_epoch, state: result.state, executing_cell: '' },
+        value: { ...value, audio_controls: [], timing_running: false,
+          stopwatches: value.stopwatches.map(timer => ({ ...timer, done: true })) } }
+    }
+    if (!disposed && version === generation && sheet === activeSheet.value) { savedCells.value = next; savedSignature = signature }
   }
   async function checkPending() {
     const command = pending.value
@@ -192,6 +232,11 @@ export function useExecution(accountId: string, project: () => Project, document
       const visible = new Set([...response.runs, ...historyRuns.value].map(run => run.id))
       for (const id of Object.keys(details.value)) if (!visible.has(id)) delete details.value[id]
       await checkPending()
+      try { await loadSavedResults(); artifactError.value = '' }
+      catch (cause) {
+        if (cause instanceof APIError && [401, 403].includes(cause.status)) throw cause
+        artifactError.value = 'Saved outputs could not be loaded. Current execution is still available.'
+      }
       if (invocationRun.value) await resultFor(invocationRun.value)
       if (selectedService.value) await loadServiceHistory()
       const run = displayedRun.value
@@ -218,6 +263,7 @@ export function useExecution(accountId: string, project: () => Project, document
         registry.value = null
         historyRuns.value = []; historyBefore.value = null; historyLoaded.value = false
         details.value = {}
+        savedCells.value = {}; savedSignature = ''
       }
     }
   }
@@ -267,12 +313,12 @@ export function useExecution(accountId: string, project: () => Project, document
   }
   function restart() {
     if (!canRestart.value) return
-    if (!window.confirm('Restart this worker? Its variables and current results will be cleared. The saved notebook will be kept.')) return
+    if (!window.confirm('Restart this worker? Its variables will be cleared. Saved outputs remain labelled as a previous run.')) return
     return resetWorker()
   }
   function applyModules() {
     if (!canApplyModules.value) return
-    if (!window.confirm("Restart this sheet's worker to apply the saved modules? Current variables and results will be cleared. The next run will load the saved modules.")) return
+    if (!window.confirm("Restart this sheet's worker to apply the saved modules? Variables will be cleared; saved outputs remain labelled as a previous run.")) return
     return resetWorker()
   }
   function retry() {
@@ -307,6 +353,7 @@ export function useExecution(accountId: string, project: () => Project, document
     const run = displayedRun.value
     const result = displayedResult.value
     let value = result?.cells.find(cell => cell.id === id)
+    const attempted = value
     let valueRun = run
     let previous = false
     if (!value && run && !terminal(run.state)) {
@@ -315,27 +362,43 @@ export function useExecution(accountId: string, project: () => Project, document
       valueRun = earlier
       previous = !!value
     }
+    const saved = document.value?.retain_cell_results === false ? undefined : savedCells.value[id]
+    const restored = !selectedHistory.value && (!value || !value.ok || value.dirty) && saved?.run.sheet_id === activeSheet.value
+    if (restored && saved) { value = saved.value; valueRun = saved.run; previous = true }
     const live = result?.live_cells.find(cell => cell.id === id)
-    const media = live || value
+    // Previous output can stay visible during a rerun; diagnostics belong to
+    // the displayed run and must never come from the output fallback.
+    const diagnostic = live || attempted || (!previous ? value : undefined)
+    const media = live || (restored && attempted && value ? { ...value,
+      displays: attempted.displays.length ? attempted.displays : value.displays,
+      images: attempted.images.length ? attempted.images : value.images,
+      audio: attempted.audio?.length ? attempted.audio : value.audio,
+      progress: attempted.progress.length ? attempted.progress : value.progress,
+      charts: attempted.charts.length ? attempted.charts : value.charts,
+      stopwatches: attempted.stopwatches.length ? attempted.stopwatches : value.stopwatches,
+      elapsed_ms: attempted.elapsed_ms ?? value.elapsed_ms,
+      environment_rebuild_ms: attempted.environment_rebuild_ms ?? value.environment_rebuild_ms,
+    } : value)
     const sourceStale = dirty.value || outdated.value || run?.revision !== revision.value || !!registry.value?.reset_epochs.includes(run?.runtime_epoch || '') || run?.id !== currentRuns.value.at(-1)?.id
     const stale = sourceStale || result?.environment_stale || runtime.value?.needs_restart
     return {
       result_format: value?.result_format, result_table: value?.table || null, revision: valueRun?.revision,
-      result: value?.result || '', error: value?.error || '', output: live?.output.length ? live.output : value?.output || [],
+      previous_run: !!restored,
+      result: value?.result || '', error: diagnostic?.error || '', output: live?.output.length ? live.output : attempted?.output.length ? attempted.output : value?.output || [],
       ok: value?.ok || false, metrics: value?.metrics || [],
-      text_values: media?.text_values || [], diagnostics: media?.diagnostics || [], diagnostics_truncated: media?.diagnostics_truncated || false,
-      diagnostics_stale: sourceStale || (!live && previous) || media?.source !== source,
+      text_values: media?.text_values || [], diagnostics: diagnostic?.diagnostics || [], diagnostics_truncated: diagnostic?.diagnostics_truncated || false,
+      diagnostics_stale: sourceStale || diagnostic?.source !== source,
       stale: !!value && (previous || stale || value.dirty || value.source !== source),
       rich: { table: media?.table || null, displays: media?.displays || [], images: media?.images || [], rich_unsupported: media?.rich_unsupported || false,
         audio: media?.audio || [], audio_limited: media?.audio_limited || false,
         audio_stale: !!media && (stale || media.source !== source || (!live && previous) || !!run && terminal(run.state) && media.rich_stale),
-        audio_controls: (result?.live_cells.length ? result.live_cells : result?.cells || []).flatMap(cell => cell.audio_controls || []).filter(control => control.cell === id),
+        audio_controls: restored ? [] : (result?.live_cells.length ? result.live_cells : result?.cells || []).flatMap(cell => cell.audio_controls || []).filter(control => control.cell === id),
         progress: media?.progress || [], stopwatches: media?.stopwatches || [], charts: media?.charts || [],
-        elapsed_ms: media?.elapsed_ms ?? null, timing_running: media?.timing_running || false,
+        elapsed_ms: media?.elapsed_ms ?? null, timing_running: !restored && (media?.timing_running || false),
         environment_rebuild_ms: media?.environment_rebuild_ms ?? null,
         telemetry_stale: !!media && (media.telemetry_stale || stale || media.source !== source || (!live && previous)),
         rich_stale: !!media && (media.rich_stale || stale || media.source !== source || (!live && previous)) },
-      identity: `${run?.id || ''}:${id}`,
+      identity: `${valueRun?.id || run?.id || ''}:${id}`,
       active: !!run && !terminal(run.state),
       running: !!run && !terminal(run.state) && (result?.executing_cell || run.executing_cell || run.cell_id) === id,
     }
@@ -349,5 +412,5 @@ export function useExecution(accountId: string, project: () => Project, document
   onMounted(() => { window.addEventListener('focus', visibility); window.document.addEventListener('visibilitychange', visibility) })
   onUnmounted(() => { disposed = true; clearTimeout(timer); readController.abort(); window.removeEventListener('focus', visibility); window.document.removeEventListener('visibilitychange', visibility) })
   function checkStatus() { error.value = ''; return refresh() }
-  return { historyRows, historyBefore, historyLoaded, historyBusy, historyError, loadHistory, textVariables, selectedInvocation, invocationRun, invocationResult, selectedService, serviceHistory, serviceError, canStart, canControl, invoke, configureService, restartInvocation, inspectInvocation, inspectService, registry, runs, runtime, activeRun, displayedRun, displayedResult, selectedHistory, pending, pendingState, requestBusy, connected, error, connectionError, canExecute, canRun, canApplyModules, outdated, status, refresh: checkStatus, start, stop, restart, applyModules, retry, cellPresentation }
+  return { historyRows, historyBefore, historyLoaded, historyBusy, historyError, loadHistory, textVariables, selectedInvocation, invocationRun, invocationResult, selectedService, serviceHistory, serviceError, canStart, canControl, invoke, configureService, restartInvocation, inspectInvocation, inspectService, registry, runs, runtime, activeRun, displayedRun, displayedResult, selectedHistory, pending, pendingState, requestBusy, connected, error, artifactError, connectionError, canExecute, canRun, canApplyModules, outdated, status, refresh: checkStatus, start, stop, restart, applyModules, retry, cellPresentation }
 }

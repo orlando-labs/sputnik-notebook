@@ -9,12 +9,28 @@ try {
     const code = ts.transpileModule(await readFile(new URL(`../frontend/src/${name}.ts`, import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText
     await writeFile(path.join(root, `${name}.mjs`), code)
   }
-  const { chartFigure, chartCSV, duration, sampledPoints } = await import('file://' + path.join(root, 'telemetry.mjs'))
+  const { chartFigure, chartCSV, duration, progressDuration, progressETA, sampledPoints } = await import('file://' + path.join(root, 'telemetry.mjs'))
   const { parseScene, plotFrame, dataPoint } = await import('file://' + path.join(root, 'plot.mjs'))
   assert.equal(duration('9223372036854775807'), '2562047788015:12:55.80')
   assert.equal(duration('0'), '00:00.00')
   assert.equal(duration('3601234'), '1:00:01.23')
   assert.equal(duration('-1'), '—')
+  const progress = { id: 'train', description: '', current: 25, total: 100, elapsed_ms: '2000', done: false }
+  assert.equal(progressETA(progress, true), '6000')
+  assert.equal(progressETA({ ...progress, current: 3, total: 4, elapsed_ms: '1000' }, true), '334')
+  for (const item of [
+    { ...progress, current: 0 }, { ...progress, total: 0 }, { ...progress, total: 25 },
+    { ...progress, current: 101 }, { ...progress, done: true }, { ...progress, elapsed_ms: '0' },
+    { ...progress, current: NaN }, { ...progress, total: Infinity }, { ...progress, elapsed_ms: '-1' },
+    { ...progress, elapsed_ms: '18446744073709551615' },
+  ]) assert.equal(progressETA(item, true), null)
+  assert.equal(progressETA(progress, false), null)
+  for (const [milliseconds, expected] of [
+    ['0', '00:00.00'], ['59999', '00:59.99'], ['60000', '00:01:00'], ['273900', '00:04:33'],
+    ['3599999', '00:59:59'], ['3600000', '01:00:00'], ['86399999', '23:59:59'],
+    ['86400000', '1d 00:00:00'], ['90061000', '1d 01:01:01'], ['172800000', '2d 00:00:00'],
+    ['18446744073709551615', '213503982334d 14:25:51'], ['-1', '—'], ['not a time', '—'],
+  ]) assert.equal(progressDuration(milliseconds), expected)
   for (const points of [[[0, 0]], [[1e-200, -1e-200], [2e-200, -2e-200]], [[-1e99, 1e99], [1e99, -1e99]]]) {
     const figure = chartFigure({ id: 'edge', points, total_points: '18446744073709551615' })
     assert(figure)

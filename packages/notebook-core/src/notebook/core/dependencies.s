@@ -46,6 +46,17 @@ def notebook_packages(home, revision_home):
     available = installed.any? |item|: item[:name] == name and (version == "" or item[:version] == version)
     unless available:
       packages.push!({name: name, display_name: name.split("/").last, version: version, missing: true})
+  packages.each |item|:
+    next if item[?:missing]
+    try:
+      path = item[:directory] + "/sputnik.build.json"
+      path = item[:directory] + "/manifest.json" unless fs.exists?(path)
+      raise IOError("Package manifest is unavailable") unless fs.exists?(path) and fs.metadata(path).file? and not fs.metadata(path).symlink?
+      metadata = decode(fs.read_text(path, limit: 1048576))
+      native = metadata[?:kind] != "native" and not (metadata[?:native_extensions] or []).empty?
+      item[:runtime_grants] = runtime_grants(metadata[?:capabilities] or [], native)
+    rescue Exception |error|:
+      item[:runtime_grants_error] = error.message
   packages
 
 # Read indexes, never evaluate a package or a gemspec while showing inventory.
@@ -92,10 +103,18 @@ def registry_leaf?(release, artifact):
   (release[?:dependencies] or []).empty? and (artifact[?:dependencies] or []).empty?
 
 def runtime_grants(capabilities, native):
-  grants = capabilities.map |request|:
-    target = request[?:target] or ""
-    flags = request[?:flags] or 0
-    request[:name] + "=" + (if target == "" or flags % 2 == 1 then "*" else target)
+  grants = []
+  if Map === capabilities or StrictMap === capabilities:
+    capabilities.each |name, targets|:
+      if targets == true: grants.push!(name + "=*")
+      elif targets != false:
+        raise ValueError("Invalid package capability targets") unless Array === targets and targets.all? |target|: Str === target
+        targets.each |target|: grants.push!(name + "=" + (if target == "" then "*" else target))
+  else:
+    grants = capabilities.map |request|:
+      target = request[?:target] or ""
+      flags = request[?:flags] or 0
+      request[:name] + "=" + (if target == "" or flags % 2 == 1 then "*" else target)
   grants += ["ffi.call=*", "ffi.load=*"] if native
   grants.uniq.sorted
 

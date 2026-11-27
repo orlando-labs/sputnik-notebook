@@ -323,12 +323,12 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
                       "remote Force Stop freezes the last live stopwatch")
             replicaModel.remote.restart(sheet: "main")
             try await wait("explicit runtime restart") { !replicaModel.remote.busy }
-            try check(replicaModel.presentation(for: replicaModel.activeTab!.cells[0], in: replicaModel.activeTab!).result == nil,
-                      "remote restart clears retained results")
+            try check(replicaModel.presentation(for: replicaModel.activeTab!.cells[0], in: replicaModel.activeTab!).result?.previous == true,
+                      "remote restart restores saved results with a previous-run label")
             replicaModel.remote.reconnect()
             try await wait("reconnect after runtime reset") { replicaModel.remote.connected && !replicaModel.remote.busy }
-            try check(replicaModel.presentation(for: replicaModel.activeTab!.cells[0], in: replicaModel.activeTab!).result == nil,
-                      "reconnect cannot restore a presentation from an explicitly reset epoch")
+            try check(replicaModel.presentation(for: replicaModel.activeTab!.cells[0], in: replicaModel.activeTab!).result?.previous == true,
+                      "reconnect restores an inert saved presentation from a reset epoch")
             try edit(replicaModel, "45\n")
             try await perform(replicaModel, "run")
             try await wait("new epoch result") { result(replicaModel) == "45" }

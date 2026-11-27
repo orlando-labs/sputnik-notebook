@@ -2,7 +2,7 @@ import type { CellComponent, DisplaySettings } from './inputs'
 import type { RichCell } from './rich'
 import { documentJSON } from './document-json'
 
-export const displayKinds = ['metric', 'live_chart', 'table', 'image', 'audio'] as const
+export const displayKinds = ['image', 'metric', 'live_chart', 'table', 'audio'] as const
 export const displayTitles: Record<string, string> = { metric: 'Metric', live_chart: 'Live Chart', table: 'Table', image: 'Image', audio: 'Audio' }
 export function numberSetting(value: unknown): number | undefined {
   if (value == null) return undefined
@@ -24,8 +24,9 @@ export function displayError(component: CellComponent): string {
   }
   if (component.kind === 'table' && !bounded(component.table_id, 256)) return 'Table ID must fit 256 bytes.'
   if (component.kind === 'audio' && (!bounded(component.audio_id, 256) || component.show_waveform !== undefined && typeof component.show_waveform !== 'boolean')) return 'Choose a valid audio channel and waveform setting.'
-  if (component.kind === 'image') {
+  if (component.kind === 'image' || component.kind === 'image_carousel') {
     if (!bounded(component.image_id, 256) || !['fit', 'fill', 'auto-height'].includes(component.image_mode || 'fit')) return 'Choose a valid image channel and sizing mode.'
+    if (component.image_max_height !== undefined && (typeof component.image_max_height !== 'number' || !Number.isFinite(component.image_max_height) || component.image_max_height < 1 || component.image_max_height > 4096)) return 'Max image height must be 1–4096, or empty for no limit.'
   }
   if (component.kind === 'live_chart') {
     if (!bounded(component.chart_id, 256) || !bounded(component.x_label, 65536) || !bounded(component.y_label, 65536)) return 'Invalid chart channel or axis label.'

@@ -33,12 +33,12 @@ export function artifactRows(table: TableSnapshot | null | undefined) {
   })
 }
 export function logEntries(output: CellPresentation['output']) {
-  const entries: { id: number; stream: string; text: string }[] = []
+  const entries: (CellPresentation['output'][number] & { id: number })[] = []
   let bytes = 0
   for (const [index, event] of output.entries()) {
     const last = entries.at(-1)
     const size = new TextEncoder().encode(event.text).length
-    if (last && last.stream === event.stream && bytes + size <= 65536) { last.text += event.text; bytes += size }
+    if (last && last.stream === event.stream && last.source_file === event.source_file && last.source_line === event.source_line && bytes + size <= 65536) { last.text += event.text; bytes += size }
     else { entries.push({ id: index, ...event }); bytes = size }
   }
   return entries

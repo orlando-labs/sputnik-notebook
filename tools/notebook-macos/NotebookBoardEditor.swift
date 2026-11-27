@@ -35,6 +35,13 @@ struct NotebookBoardEditor: View {
         nonmutating set { board.updateGrid(newValue, at: gridPath) }
     }
     private var rows: [NotebookBoardRow] { grid.rows ?? [] }
+    private var boardChangeData: Data? {
+        // onChange compares bytes; key-order changes must not create edits
+        // that publish another draft and invalidate the sheet again.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try? encoder.encode(board)
+    }
     private var freeColumns: Int { selectedRow.map { grid.availableColumns(in: $0) } ?? 0 }
     private var dropRejected: Bool { dropTargetRow.map { !canDrop(in: $0) } ?? false }
     private var heightError: String? {
@@ -89,7 +96,7 @@ struct NotebookBoardEditor: View {
                 Spacer()
                 Button("Undo") { restore(undo: true) }.disabled(undoBoards.isEmpty)
                 Button("Redo") { restore(undo: false) }.disabled(redoBoards.isEmpty)
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel, action: closeEditor).keyboardShortcut(.cancelAction)
                 Button("Save Board", action: save).keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent).tint(NotebookPalette.sputnik)
                     .disabled(board.title.isEmpty || board.sheet.isEmpty || heightError != nil || periodicError != nil || bindingError != nil)
@@ -99,19 +106,25 @@ struct NotebookBoardEditor: View {
         .frame(width: 1120, height: 740).background(NotebookPalette.canvas)
         .disabled(model.busy).interactiveDismissDisabled()
         .accessibilityIdentifier("notebook-board-designer")
-        .onAppear { model.boardEditorOpen = true; observedBoard = board; model.refreshComponentPackages() }
+        .onAppear { model.boardEditorOpen = true; model.searchBoardDraft = board; observedBoard = board; model.refreshComponentPackages() }
         .onChange(of: model.componentPackages.map(\.id)) {
             if let palettePackage, !model.componentPackages.contains(where: { $0.id == palettePackage }) { self.palettePackage = nil }
         }
-        .onChange(of: try? JSONEncoder().encode(board)) {
+        .onChange(of: boardChangeData) {
             if restoringBoard { restoringBoard = false }
             else if let previous = observedBoard {
                 if Date().timeIntervalSince(lastUndo) > 0.5 { undoBoards.append(previous); if undoBoards.count > 100 { undoBoards.removeFirst() } }
                 lastUndo = Date(); redoBoards = []
             }
             observedBoard = board
+            model.searchBoardDraft = board
         }
-        .onDisappear { model.boardEditorOpen = false; clearDrag() }
+        .onDisappear(perform: finishEditing)
+        .onChange(of: model.searchNavigation) {
+            guard let request = model.searchNavigation, request.origin.ownerId == board.id else { return }
+            gridPath = request.origin.panelPath.map { .init(component: $0.componentId, panel: $0.panelId) }
+            selectedComponent = request.origin.componentId
+        }
         .onChange(of: isDragging) { if !isDragging { clearDrag() } }
         .alert("Could not save board", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK") { saveError = nil }
@@ -643,6 +656,19 @@ struct NotebookBoardEditor: View {
     }
 
     @ViewBuilder private func bindingInspector(_ component: NotebookBoardComponent, item: Binding<NotebookBoardComponent>) -> some View {
+        if ["plot", "image", "image_carousel"].contains(component.kind) {
+            NotebookPlotField(title: "Figure shadow") {
+                Picker("Figure shadow", selection: Binding(
+                    get: { item.wrappedValue.shadow.map { $0 ? "on" : "off" } ?? "figure" },
+                    set: { item.wrappedValue.shadow = $0 == "figure" ? nil : $0 == "on" })) {
+                    Text("From figure").tag("figure")
+                    Text("On").tag("on")
+                    Text("Off").tag("off")
+                }.labelsHidden().accessibilityIdentifier("board-figure-shadow")
+            }
+            Text("Display only. Saved and imported images keep their original pixels.")
+                .font(.caption).foregroundStyle(NotebookPalette.muted)
+        }
         if component.package_component != nil {
             NotebookPackagePropertyInspector(model: model, component: item)
         } else if component.isService {
@@ -726,6 +752,12 @@ struct NotebookBoardEditor: View {
                     Text("Fit").tag("fit"); Text("Fill").tag("fill"); Text("Auto height").tag("auto-height")
                 }.labelsHidden().accessibilityIdentifier("board-image-mode")
             }
+            NotebookPlotField(title: "Max image height") {
+                TextField("Unlimited", value: item.image_max_height, format: .number)
+                    .textFieldStyle(.roundedBorder).accessibilityIdentifier("board-image-max-height")
+            }
+            Text("1–4096 points. Leave empty for no limit. Limits enlargement in every sizing mode; captions and controls stay visible.")
+                .font(.caption).foregroundStyle(NotebookPalette.muted)
             NotebookPlotField(title: "Series caption (default)") {
                 TextField("Caption", text: Binding(get: { item.wrappedValue.caption ?? "" }, set: { item.wrappedValue.caption = $0 }))
                     .textFieldStyle(.roundedBorder)
@@ -800,6 +832,8 @@ struct NotebookBoardEditor: View {
                 }
             }
             if component.kind == "progress" {
+                Toggle("Show ETA", isOn: Binding(get: { item.wrappedValue.show_eta ?? false },
+                    set: { item.wrappedValue.show_eta = $0 }))
                 Text("Choose the code cell that publishes progress. Parameters in another cell do not publish the training cell's progress.")
                     .font(.caption).foregroundStyle(NotebookPalette.muted)
                 NotebookPlotField(title: "Progress ID (empty = all cell channels)") {
@@ -1112,10 +1146,21 @@ struct NotebookBoardEditor: View {
         if grid.availableColumns(in: component.row ?? "") < copy.columnSpan { copy.row = grid.appendRow() }
         grid.components.append(copy); selectedComponent = copy.id; selectedRow = copy.row
     }
+    private func finishEditing() {
+        model.boardEditorOpen = false
+        model.searchBoardDraft = nil
+        clearDrag()
+    }
+    private func closeEditor() {
+        // A dismissed SwiftUI sheet can retain its content; release the
+        // notebook's editing lock before waiting for onDisappear.
+        finishEditing()
+        dismiss()
+    }
     private func save() {
         guard model.documentIdentity == document else { saveError = "Project changed. Close this editor."; return }
         model.saveBoard(board) { success in
-            if success { dismiss() } else { saveError = model.error; model.clearError() }
+            if success { closeEditor() } else { saveError = model.error; model.clearError() }
         }
     }
 }

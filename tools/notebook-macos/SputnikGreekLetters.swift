@@ -38,9 +38,9 @@ enum SputnikGreekLetters {
             token = SputnikSyntaxToken(range: NSUnionRange(name.range, token.range),
                                        category: name.category, text: name.text + token.text)
         }
-        guard [.identifier, .className, .variable].contains(token.category) else { return nil }
+        guard [.identifier, .className, .variable, .symbol, .functionCall, .argumentLabel].contains(token.category) else { return nil }
 
-        let prefix = String(token.text.prefix(while: { $0 == "@" }))
+        let prefix = String(token.text.prefix(while: { $0 == "@" || $0 == ":" }))
         var name = String(token.text.dropFirst(prefix.count))
         let suffix = name.last == "?" || name.last == "!" ? String(name.removeLast()) : ""
         guard let symbol = lowercase[name.lowercased()] else { return nil }

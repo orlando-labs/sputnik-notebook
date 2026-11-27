@@ -14,6 +14,16 @@ struct NotebookOutput: Decodable {
     let stream: String; let text: String
     var source_file: String? = nil
     var source_line: Int? = nil
+    var displayText: String { Self.displayText(text) }
+    static func displayText(_ text: String) -> String {
+        guard let last = text.last, last == "\n" || last == "\r" || last == "\r\n" else { return text }
+        return String(text.dropLast())
+    }
+}
+struct NotebookOutputSource {
+    let tab: NotebookTab, cell: NotebookCell
+    let source: String, label: String
+    let range: NotebookSourceRange
 }
 struct NotebookLocal: Decodable {
     let name: String, value: String, role: String, binding_kind: String
@@ -60,6 +70,8 @@ struct NotebookSheetImport: Codable, Identifiable, Hashable {
     var id: String { name }
 }
 struct NotebookCell: Decodable, Identifiable {
+    var previous_run: Bool? = nil
+    var previous_source_matches: Bool? = nil
     var exports: [NotebookCellExport]? = nil
     var error_ranges: [NotebookSourceRange]? = nil
     var diagnostics: [NotebookSourceDiagnostic]? = nil
@@ -78,7 +90,8 @@ struct NotebookCell: Decodable, Identifiable {
     var audio_controls: [NotebookAudioControl]? = nil
     let id: String, kind: String, source: String, formatting: String
     let watch: Bool, dirty: Bool, ok: Bool
-    let result: String, error: String
+    let result: String
+    var error: String
     let output: [NotebookOutput], locals: [NotebookLocal]
 }
 struct NotebookResultFormat: Decodable {
@@ -156,7 +169,7 @@ struct NotebookImageSeries: Codable, Identifiable, Equatable {
 }
 struct NotebookImageInput: Decodable {
     let sheet: String, id: String, caption: String
-    let selected: Int
+    var selected: Int
     let images: [NotebookFigurePanel]
 }
 struct NotebookLiveCell: Decodable, Identifiable {
@@ -205,6 +218,7 @@ struct NotebookCellNavigation: Equatable {
     let request = UUID()
 }
 struct NotebookTab: Decodable, Identifiable {
+    var module_path: String? = nil
     var imports: [NotebookSheetImport]? = nil
     var cyclic_imports: Bool? = nil
     var iteration_cell: String? = nil
@@ -212,9 +226,11 @@ struct NotebookTab: Decodable, Identifiable {
     var telemetry: NotebookRuntimeTelemetry? = nil
     let id: String, kind: String, title: String
     let modified: Bool, environment_stale: Bool, auto_import: Bool
-    let status: String, environment_error: String
+    let status: String
+    var environment_error: String
     let environment_output: [NotebookOutput]
-    let selected_cell: String, cells: [NotebookCell]
+    let selected_cell: String
+    var cells: [NotebookCell]
 
     /// Positions include text cells and change when the sheet is reordered.
     /// Saved component bindings always retain the stable cell ID instead.
@@ -232,6 +248,8 @@ struct NotebookDependency: Decodable, Identifiable {
     var id: String { path }
 }
 struct NotebookSnapshot: Decodable {
+    var bookmarks: [NotebookCodeBookmark]? = nil
+    var saved_bookmarks: [NotebookCodeBookmark]? = nil
     var resource_policy: NotebookResourcePolicy? = nil
     var retain_cell_results: Bool? = nil
     var image_inputs: [NotebookImageInput]? = nil
@@ -243,10 +261,12 @@ struct NotebookSnapshot: Decodable {
     var periodic_results: [NotebookPeriodicResult]? = nil
     let title: String, path: String, selected_tab: String
     let modified_count: Int, environment_generation: Int
-    let tabs: [NotebookTab]
+    var tabs: [NotebookTab]
 }
 
 private struct SourceKey: Hashable { let tab: String; let cell: String }
+private struct ImageSelectionKey: Hashable { let tab: String; let channel: String }
+private struct PendingImageSelection { let index: Int; let request = UUID() }
 private struct SourceDraft {
     let source: String
     // nil identifies executable source; empty string is an unformatted text block.
@@ -286,6 +306,29 @@ func missingWorkerGrants(_ required: [String], from existing: [String]) throws -
     }
     defer { sputnik_notebook_string_free(value) }
     return String(cString: value).split(separator: "\n").map(String.init)
+}
+
+/// Recover only explicit capability requests, keeping their original targets.
+/// Ordinary filesystem and package errors must not suggest broader permissions.
+func notebookRequiredGrants(for message: String) -> [String] {
+    var required: [String] = []
+    if message.contains("Native dependencies require explicit trust before Run.") {
+        required += ["ffi.call=*", "ffi.load=*"]
+    }
+    let patterns = [
+        #"(?:capability is not granted:|capability denied:|capability grant is missing for)\h*([^\r\n]+)"#,
+        #"requires --grant ([^\s]+)"#
+    ]
+    for pattern in patterns {
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { continue }
+        for match in expression.matches(in: message, range: NSRange(message.startIndex..., in: message)) {
+            guard let range = Range(match.range(at: 1), in: message),
+                  let normalized = try? normalizedWorkerGrants(String(message[range]).trimmingCharacters(in: .whitespaces)),
+                  !normalized.isEmpty else { continue }
+            required += normalized.split(separator: "\n").map(String.init)
+        }
+    }
+    return Set(required).sorted()
 }
 private final class NotebookControl {
     let pointer: OpaquePointer
@@ -408,6 +451,10 @@ private final class NotebookWorker {
                     let directory = grants["@environment:" + tab.id]!
                     guard sputnik_notebook_command(candidate, "worker_environment", tab.id, nil, directory, &error) != 0 else { throw self.failure(error) }
                 }
+                let workers = Set(initial.tabs.map(\.id) + ["@book"])
+                let requests = grants.filter { workers.contains($0.key) }
+                    .mapValues { $0.split(separator: "\n").map(String.init) }
+                try? NotebookPermissionRequests.record(requests, in: URL(fileURLWithPath: initial.path))
                 self.retireHost()
                 self.handle = candidate
                 self.document = document
@@ -426,6 +473,7 @@ private final class NotebookWorker {
     }
 
     func execute(edits: [SourceEdit], document: UUID, action: String, tab: String, cell: String, text: String,
+                 bookmarks: String? = nil,
                  trustNative: Bool = false,
                  completion: @escaping (NotebookSnapshot?, String?) -> Void) {
         queue.async {
@@ -434,6 +482,7 @@ private final class NotebookWorker {
             }
             var operationError: String?
             do {
+                if let bookmarks { try self.command("bookmarks", text: bookmarks) }
                 if trustNative { try self.command("trust_native", tab: tab) }
                 for edit in edits {
                     if let formatting = edit.draft.formatting {
@@ -457,6 +506,12 @@ private final class NotebookWorker {
                     saved[self.settingsPath, default: [:]][settingKey] = normalized
                     do { try NotebookRemoteController.write(try JSONEncoder().encode(saved), to: self.settingsURL) }
                     catch { throw NotebookFailure(message: "Worker grants applied, but could not save settings: \(error.localizedDescription)") }
+                    if action != "worker_environment" {
+                        do {
+                            try NotebookPermissionRequests.record(normalized.split(separator: "\n").map(String.init),
+                                worker: settingKey, in: URL(fileURLWithPath: self.settingsPath))
+                        } catch { throw NotebookFailure(message: "Worker grants applied, but could not save handoff requests: \(error.localizedDescription)") }
+                    }
                 }
             } catch { operationError = error.localizedDescription }
             var state: NotebookSnapshot?
@@ -464,6 +519,17 @@ private final class NotebookWorker {
             catch { if operationError == nil { operationError = error.localizedDescription } }
             let result = state, message = operationError
             DispatchQueue.main.async { completion(result, message) }
+        }
+    }
+    func selectImage(_ index: Int, channel: String, tab: String, document: UUID, completion: @escaping (String?) -> Void) {
+        queue.async {
+            var failure: String?
+            do {
+                guard self.document == document else { throw NotebookFailure(message: "Notebook document was replaced.") }
+                try self.command("image_select", tab: tab, cell: channel, text: String(index))
+            } catch { failure = error.localizedDescription }
+            let message = failure
+            DispatchQueue.main.async { completion(message) }
         }
     }
 
@@ -477,10 +543,11 @@ private final class NotebookWorker {
         }
     }
 
-    func export(edits: [SourceEdit], document: UUID, completion: @escaping (NotebookRemoteExport?, NotebookSnapshot?, String?) -> Void) {
+    func export(edits: [SourceEdit], document: UUID, bookmarks: String? = nil, completion: @escaping (NotebookRemoteExport?, NotebookSnapshot?, String?) -> Void) {
         queue.async {
             do {
                 guard self.document == document else { throw CancellationError() }
+                if let bookmarks { try self.command("bookmarks", text: bookmarks) }
                 for edit in edits {
                     if let formatting = edit.draft.formatting {
                         var value: [String: Any] = ["source": edit.draft.source]
@@ -531,6 +598,22 @@ private final class NotebookWorker {
                 var error: UnsafeMutablePointer<CChar>?
                 let ok = data.withUnsafeBytes { bytes in
                     sputnik_notebook_remote_result(self.handle, sheet, source, bytes.bindMemory(to: UInt8.self).baseAddress, data.count, stale ? 1 : 0, &error)
+                }
+                guard ok != 0 else { throw self.failure(error) }
+                let state = try self.snapshot()
+                DispatchQueue.main.async { completion(state, nil) }
+            } catch { let message = error.localizedDescription; DispatchQueue.main.async { completion(nil, message) } }
+        }
+    }
+
+    func remoteSavedResult(sheet: String, source: String, data: Data, cells: [String], previous: Bool, document: UUID,
+                           completion: @escaping (NotebookSnapshot?, String?) -> Void) {
+        queue.async {
+            do {
+                guard self.document == document else { throw CancellationError() }
+                var error: UnsafeMutablePointer<CChar>?
+                let ok = data.withUnsafeBytes { bytes in
+                    sputnik_notebook_remote_saved_result(self.handle, sheet, source, bytes.bindMemory(to: UInt8.self).baseAddress, data.count, cells.joined(separator: "\n"), previous ? 1 : 0, &error)
                 }
                 guard ok != 0 else { throw self.failure(error) }
                 let state = try self.snapshot()
@@ -640,6 +723,8 @@ final class NotebookModel: ObservableObject {
             self.executingCells = [:]
             self.retainedResults = [:]; self.suppressedResults = []; self.observedResetEpochs = []
             self.remoteResultRuns = [:]; self.invalidatedResults = []
+            self.pendingExecutionDiagnostics = []
+            self.diagnosticGrants = [:]
             self.worker.setExternal(enabled, document: self.documentIdentity)
         }
         remote.onChange = { [weak self] in self?.remoteChanged() }
@@ -657,7 +742,7 @@ final class NotebookModel: ObservableObject {
             let identity = self.documentIdentity
             let edits = self.drafts.map { SourceEdit(key: $0.key, draft: $0.value) }
             return try await withCheckedThrowingContinuation { continuation in
-                self.worker.export(edits: edits, document: identity) { exported, state, error in
+                self.worker.export(edits: edits, document: identity, bookmarks: self.bookmarkPayload) { exported, state, error in
                     guard self.documentIdentity == identity, !self.closing else { continuation.resume(throwing: CancellationError()); return }
                     if let state { self.accept(state) }
                     if let exported { continuation.resume(returning: exported) }
@@ -670,6 +755,18 @@ final class NotebookModel: ObservableObject {
             let identity = self.documentIdentity
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 self.worker.restore(exported, document: identity) { state, error in
+                    guard self.documentIdentity == identity, !self.closing else { continuation.resume(throwing: CancellationError()); return }
+                    if let state { self.accept(state, replaceBookmarks: true) }
+                    if let error { continuation.resume(throwing: NotebookRemoteFailure(status: 0, message: error)) }
+                    else { continuation.resume() }
+                }
+            }
+        }
+        remote.importSavedResult = { [weak self] sheet, document, data, cells, previous in
+            guard let self else { throw CancellationError() }
+            let identity = self.documentIdentity
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                self.worker.remoteSavedResult(sheet: sheet, source: document, data: data, cells: cells, previous: previous, document: identity) { state, error in
                     guard self.documentIdentity == identity, !self.closing else { continuation.resume(throwing: CancellationError()); return }
                     if let state { self.accept(state) }
                     if let error { continuation.resume(throwing: NotebookRemoteFailure(status: 0, message: error)) }
@@ -768,6 +865,7 @@ final class NotebookModel: ObservableObject {
             let latestRuns = Dictionary(remote.runs.map { ($0.sheet, $0) }, uniquingKeysWith: { _, latest in latest })
             for run in latestRuns.values where remoteResultRuns[run.sheet] != run.id {
                 remoteResultRuns[run.sheet] = run.id
+                if run.active && run.board == nil { clearExecutionErrors(in: ["sheet:" + run.sheet]) }
                 for cell in snapshot?.tabs.first(where: { $0.id == "sheet:" + run.sheet })?.cells ?? [] {
                     invalidatedResults.insert(SourceKey(tab: "sheet:" + run.sheet, cell: cell.id))
                 }
@@ -780,6 +878,7 @@ final class NotebookModel: ObservableObject {
             let state = remote.runs.last(where: { $0.active })?.state
             executionPhase = ["preparing": 1, "running": 2, "draining": 3, "stopping": 4, "terminating": 5][state ?? ""] ?? 0
         } else if !busy { executingWorker = false; executionPhase = 0 }
+        checkPermissionHandoff()
         objectWillChange.send()
     }
     var isolatedExecution: Bool { remote.isSelected || workerExecutable != nil || worker.isolated }
@@ -974,6 +1073,44 @@ final class NotebookModel: ObservableObject {
         selectedCellID = location.cell
         cellNavigation = NotebookCellNavigation(location: location)
     }
+    func outputSource(_ output: NotebookOutput, in owner: NotebookTab) -> NotebookOutputSource? {
+        guard let file = output.source_file, let line = output.source_line, line > 0 else { return nil }
+        var target: (NotebookTab, NotebookCell, String)?
+        if let cell = owner.cells.first(where: { file == "<isputnik-cell-\($0.id)>" }) {
+            target = (owner, cell, owner.cellLabel(for: cell.id))
+        } else {
+            let sheets = (snapshot?.tabs ?? []).filter { $0.kind == "sheet" && $0.id != owner.id }
+            let cells = sheets.flatMap { tab in tab.cells.filter { file == "<isputnik-cell-\($0.id)>" }.map { (tab, $0) } }
+            if cells.count == 1 { target = (cells[0].0, cells[0].1, cells[0].0.title + " · " + cells[0].0.cellLabel(for: cells[0].1.id)) }
+            if target == nil {
+                let modules = (snapshot?.tabs ?? []).filter { $0.kind == "module" }
+                    .sorted { ($0.module_path ?? "").count > ($1.module_path ?? "").count }
+                if let tab = modules.first(where: { tab in
+                    guard let path = tab.module_path, !path.isEmpty else { return false }
+                    return file == path || file.hasSuffix("/" + path)
+                }), let cell = tab.cells.first { target = (tab, cell, tab.module_path ?? tab.title) }
+            }
+        }
+        guard let (tab, cell, label) = target else { return nil }
+        let text = source(for: cell, in: tab)
+        let range = NotebookSourceRange(start_line: line - 1, start_column: 0, end_line: line - 1, end_column: 0, whole_line: true)
+        guard NotebookSourceLines(text).selection(for: range, in: text as NSString) != nil else { return nil }
+        return NotebookOutputSource(tab: tab, cell: cell, source: text, label: label + ":\(line)", range: range)
+    }
+
+    func showOutputSource(_ target: NotebookOutputSource) {
+        guard canNavigate, let tab = snapshot?.tabs.first(where: { $0.id == target.tab.id }),
+              let cell = tab.cells.first(where: { $0.id == target.cell.id }),
+              source(for: cell, in: tab).utf16.elementsEqual(target.source.utf16),
+              NotebookSourceLines(target.source).selection(for: target.range, in: target.source as NSString) != nil else { return }
+        navigationRevision &+= 1
+        selectedTabID = tab.id; selectedBoardID = nil; bookPage = nil; selectedCellID = cell.id
+        searchInspectionBoard = nil
+        cellNavigation = NotebookCellNavigation(location: .init(tab: tab.id, cell: cell.id),
+            selection: NotebookSourceSelection(source: target.source, range: target.range))
+        requestSearchWindow?(false)
+    }
+
     func showSource(_ range: NotebookSourceRange, cell: NotebookCell, tab: NotebookTab) {
         guard source(for: cell, in: tab).utf16.elementsEqual(cell.source.utf16),
               NotebookSourceLines(cell.source).selection(for: range, in: cell.source as NSString) != nil else { return }
@@ -1181,6 +1318,7 @@ final class NotebookModel: ObservableObject {
     var packageHomeOverride: URL?
     var packageBoardDepth = 0
     @Published var busy = false
+    @Published private var pendingImageSelections: [ImageSelectionKey: PendingImageSelection] = [:]
     @Published var dependencyOperationActive = false
     func pauseForDependencyChanges() {
         packageRuntime.stopAll()
@@ -1188,6 +1326,20 @@ final class NotebookModel: ObservableObject {
     }
     @Published var error: String?
     @Published var selectedCellID = ""
+    let search = NotebookSearchController()
+    @Published var searchVisible = false
+    @Published var searchBoardDraft: NotebookBoard?
+    @Published private(set) var searchNavigation: NotebookSearchNavigation?
+    @Published private(set) var bookmarks: [NotebookCodeBookmark] = []
+    @Published var bookmarksVisible = false
+    private var bookmarkStorageKey = ""
+    private var bookmarksDocument: UUID?
+    private var savedBookmarks: [NotebookCodeBookmark] = []
+    private var legacyBookmarksPending = false
+    private var bookmarkSources: [SourceKey: String] = [:]
+    private var activeBookmark: String?
+    var requestSearchWindow: ((Bool) -> Void)?
+    private var searchInspectionBoard: String?
     @Published var selectedBoardID: String?
     @Published private(set) var boardWindowSheetID: String?
     @Published var boardWindowFocused = false
@@ -1234,6 +1386,36 @@ final class NotebookModel: ObservableObject {
     var requestDependency: (() -> Void)?
     var requestSettings: ((String) -> Void)?
     @Published var showDependencies = false
+    @Published var showPermissionReview = false
+    private var permissionReviewTarget: String?
+
+    private func checkPermissionHandoff() {
+        guard let snapshot, !busy, !remote.busy, !closing,
+              !remote.isSelected || remote.connected else { return }
+        let identity = documentIdentity, execution = remote.selected
+        let target = identity.uuidString + ":" + (execution ?? "local")
+        guard permissionReviewTarget != target else { return }
+        permissionReviewTarget = target
+        Task { @MainActor in
+            do {
+                let requests = try NotebookPermissionRequests.read(from: URL(fileURLWithPath: snapshot.path))
+                var missing = false
+                for (key, required) in requests.workers where !required.isEmpty {
+                    let settings: NotebookWorkerSettings
+                    if key == "@book" { settings = try await bookWorkerSettings() }
+                    else if let tab = snapshot.tabs.first(where: { $0.id == key }), !remote.isSelected || tab.kind == "sheet" {
+                        settings = try await workerSettings(for: tab)
+                    } else { continue }
+                    if !(try missingWorkerGrants(required, from: settings.grants)).isEmpty { missing = true; break }
+                }
+                guard documentIdentity == identity, remote.selected == execution else { return }
+                if missing { showPermissionReview = true }
+            } catch {
+                guard documentIdentity == identity, remote.selected == execution else { return }
+                showPermissionReview = true
+            }
+        }
+    }
     @Published var showMissingPackages = false
     private var hadMissingPackages = false
 
@@ -1269,6 +1451,8 @@ final class NotebookModel: ObservableObject {
     private var observedResetEpochs = Set<String>()
     private var remoteResultRuns: [String: String] = [:]
     private var invalidatedResults = Set<SourceKey>()
+    private var pendingExecutionDiagnostics = Set<String>()
+    private var diagnosticGrants: [String: [String]] = [:]
     var retainCellResults: Bool { snapshot?.retain_cell_results ?? true }
     func setRetainCellResults(_ enabled: Bool, completion: ((Bool) -> Void)? = nil) {
         perform("retain_cell_results", text: enabled ? "on" : "off", completion: completion)
@@ -1337,6 +1521,10 @@ final class NotebookModel: ObservableObject {
             if !success { throw NotebookFailure(message: error ?? "Could not update notebook permissions.") }
             for key in periodicStates.keys { periodicStates[key]?.pause() }
         }
+        for tab in snapshot?.tabs.filter({ $0.kind == "sheet" }) ?? [] {
+            let effective = (try? await workerSettings(for: tab).grants) ?? grants
+            acknowledgeWorkerGrants(effective, in: [tab.id])
+        }
     }
     @MainActor func configureWorker(_ tab: NotebookTab, text: String, environmentDirectory: String? = nil, settings: NotebookWorkerSettings) async throws {
         let normalized = try normalizedWorkerGrants(text)
@@ -1358,6 +1546,7 @@ final class NotebookModel: ObservableObject {
                 for service in board.services { periodicStates[board.id + ":" + service.id]?.pause() }
             }
         }
+        acknowledgeWorkerGrants(normalized.split(separator: "\n").map(String.init) + (settings.inherited_grants ?? []), in: [tab.id])
     }
 
     var activeTab: NotebookTab? { snapshot?.tabs.first { $0.id == (selectedTabID ?? snapshot?.selected_tab) } }
@@ -1442,9 +1631,30 @@ final class NotebookModel: ObservableObject {
     private func imageInput(_ id: String, in tab: NotebookTab) -> NotebookImageInput? {
         snapshot?.image_inputs?.first { "sheet:" + $0.sheet == tab.id && $0.id == id }
     }
-    func imageSelection(_ id: String, in tab: NotebookTab) -> Int { imageInput(id, in: tab)?.selected ?? 0 }
-    func selectImage(_ index: Int, channel: String, tab: NotebookTab) {
-        perform("image_select", tab: tab, text: String(index), commandCellID: channel)
+    func imageSelection(_ id: String, in tab: NotebookTab) -> Int {
+        pendingImageSelections[ImageSelectionKey(tab: tab.id, channel: id)]?.index ?? imageInput(id, in: tab)?.selected ?? 0
+    }
+    func selectImage(_ index: Int, channel: String, tab: NotebookTab, completion: ((Bool) -> Void)? = nil) {
+        guard !busy, !closing, !dependencyOperationActive,
+              snapshot?.tabs.contains(where: { $0.id == tab.id && $0.kind == "sheet" }) == true else { completion?(false); return }
+        guard index >= 0 else { error = "Invalid image index."; completion?(false); return }
+        let document = documentIdentity
+        let key = ImageSelectionKey(tab: tab.id, channel: channel)
+        let selection = PendingImageSelection(index: index)
+        pendingImageSelections[key] = selection
+        // Browsing is inert. Keep it on the serial owner without flushing
+        // source drafts, rebuilding the full snapshot or changing global busy.
+        worker.selectImage(index, channel: channel, tab: tab.id, document: document) { [weak self] failure in
+            guard let self, self.documentIdentity == document, !self.closing else { completion?(false); return }
+            if failure == nil, let position = self.snapshot?.image_inputs?.firstIndex(where: { "sheet:" + $0.sheet == tab.id && $0.id == channel }) {
+                self.snapshot?.image_inputs?[position].selected = index
+            }
+            if self.pendingImageSelections[key]?.request == selection.request { self.pendingImageSelections.removeValue(forKey: key) }
+            if let failure { self.error = failure }
+            if failure == nil && self.remote.isSelected { self.remote.edited() }
+            self.onChange?()
+            completion?(failure == nil)
+        }
     }
     func editImages(_ images: [NotebookFigurePanel], caption: String, selected: Int, board: NotebookBoard, component: NotebookBoardComponent,
                     completion: ((Bool) -> Void)? = nil) {
@@ -1490,6 +1700,8 @@ final class NotebookModel: ObservableObject {
         var result: NotebookCellResult?
         if !suppressedResults.contains(key) && !invalidatedResults.contains(key) && cell.ok && !cell.result.isEmpty && cell.result != "not evaluated" && !stale && !pending {
             result = NotebookCellResult(text: cell.result, format: cell.result_format)
+        } else if retainCellResults && cell.previous_run == true {
+            result = NotebookCellResult(text: cell.result, format: cell.result_format, previous: true)
         } else if retainCellResults, var previous = retainedResults[key] {
             previous.previous = true
             result = previous
@@ -1510,6 +1722,7 @@ final class NotebookModel: ObservableObject {
     }
     func selectBoard(_ board: NotebookBoard) {
         guard canNavigate, let tab = controller(for: board) else { return }
+        searchInspectionBoard = nil
         selectedBoardsBySheet[tab.id] = board.id
         if boardWindowSheetID != nil {
             if activeTab?.id != tab.id || bookPage != nil { selectTab(tab) }
@@ -1575,6 +1788,27 @@ final class NotebookModel: ObservableObject {
         } catch { self.error = error.localizedDescription; completion(false) }
     }
 
+    var canReorderSidebar: Bool {
+        canNavigate && !busy && !boardEditorOpen
+    }
+    func sidebarIDs(_ kind: String) -> [String] {
+        if kind == "sheet" { return snapshot?.tabs.filter { $0.kind == "sheet" }.map { String($0.id.dropFirst(6)) } ?? [] }
+        if kind == "board" { return snapshot?.boards?.map(\.id) ?? [] }
+        return []
+    }
+    func sidebarMoveTarget(_ kind: String, id: String, offset: Int) -> String? {
+        let ids = sidebarIDs(kind)
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return nil }
+        return ids[index + offset]
+    }
+    @discardableResult
+    func moveSidebarItem(_ kind: String, id: String, to target: String, completion: ((Bool) -> Void)? = nil) -> Bool {
+        let ids = sidebarIDs(kind)
+        guard canReorderSidebar, id != target, ids.contains(id), ids.contains(target) else { completion?(false); return false }
+        perform("move_" + kind, text: target, commandCellID: id, completion: completion)
+        return true
+    }
+
     func invocationResult(_ key: String) -> NotebookPeriodicResult? {
         remote.isSelected ? remote.invocationResults[key] : snapshot?.periodic_results?.first { $0.id == key }
     }
@@ -1595,6 +1829,7 @@ final class NotebookModel: ObservableObject {
         return periodicStates[board.id + ":" + component.id] ?? NotebookPeriodicState(settings: component.periodicSettings)
     }
     func startPeriodic(board: NotebookBoard, component: NotebookBoardComponent) {
+        searchInspectionBoard = nil
         if remote.isSelected {
             guard authorizeExecution() else { return }
             remote.invoke(board: board.id, component: component.id, operation: "start") { _ in }; return
@@ -1673,7 +1908,7 @@ final class NotebookModel: ObservableObject {
             guard var state = periodicStates[key], state.enabled, !state.running,
                   let board = snapshot?.boards?.first(where: { key.hasPrefix($0.id + ":") }),
                   let component = board.services.first(where: { key == board.id + ":" + $0.id }) else { continue }
-            if (state.settings.pauseWhenHidden && periodicBoardVisible != board.id) || boardEditorOpen {
+            if (state.settings.pauseWhenHidden && periodicBoardVisible != board.id) || boardEditorOpen || searchInspectionBoard == board.id {
                 state.nextDeadline = nil; state.status = "Waiting for board"
                 periodicStates[key] = state; continue
             }
@@ -1716,7 +1951,7 @@ final class NotebookModel: ObservableObject {
         activeTab?.cells.first { $0.id == selectedCellID } ?? activeTab?.cells.first
     }
     var hasUnsavedChanges: Bool {
-        !drafts.isEmpty || !editorFailures.isEmpty || (snapshot?.modified_count ?? 0) != 0 ||
+        bookmarksModified || !drafts.isEmpty || !editorFailures.isEmpty || (snapshot?.modified_count ?? 0) != 0 ||
             markdownDrafts.values.contains(where: \.modified)
     }
 
@@ -1781,6 +2016,93 @@ final class NotebookModel: ObservableObject {
     }
     func source(for cell: NotebookCell, in tab: NotebookTab) -> String {
         drafts[SourceKey(tab: tab.id, cell: cell.id)]?.source ?? cell.source
+    }
+
+    func bookmarkTarget(_ bookmark: NotebookCodeBookmark) -> (NotebookTab, NotebookCell)? {
+        guard let tab = snapshot?.tabs.first(where: { $0.id == bookmark.tab }),
+              let cell = tab.cells.first(where: { tab.kind == "module" || ($0.id == bookmark.cell && $0.kind == "code") }) else { return nil }
+        return (tab, cell)
+    }
+    func bookmarkLabel(_ bookmark: NotebookCodeBookmark) -> String {
+        guard let (tab, _) = bookmarkTarget(bookmark) else { return "\(bookmark.tab) · Cell \(bookmark.cell) · Unavailable" }
+        return "\(tab.title)\(tab.kind == "module" ? "" : " · Cell \(bookmark.cell)") · Line \(bookmark.line + 1)"
+    }
+    func bookmarkLines(cell: NotebookCell, tab: NotebookTab) -> Set<Int> {
+        Set(bookmarks.filter { $0.tab == tab.id && $0.cell == (tab.kind == "module" ? "" : cell.id) }.map(\.line))
+    }
+    func toggleBookmark(line: Int, cell: NotebookCell, tab: NotebookTab) {
+        guard snapshot != nil, canEdit, !boardEditorOpen else { return }
+        let cellID = tab.kind == "module" ? "" : cell.id
+        if let existing = bookmarks.first(where: { $0.tab == tab.id && $0.cell == cellID && $0.line == line }) {
+            removeBookmark(existing.id); return
+        }
+        guard bookmarks.count < 2000 else { error = "Remove a bookmark before adding more (limit: 2000)."; return }
+        let bookmark = NotebookCodeBookmark.at(tab: tab.id, cell: cellID, source: source(for: cell, in: tab), line: line)
+        activeBookmark = bookmark.id; bookmarks.append(bookmark); saveBookmarks()
+    }
+    func removeBookmark(_ id: String) {
+        guard canEdit, !boardEditorOpen else { return }
+        bookmarks.removeAll { $0.id == id }; saveBookmarks()
+    }
+    var bookmarksModified: Bool { bookmarks != savedBookmarks }
+    private var bookmarkPayload: String? {
+        guard bookmarks != (snapshot?.bookmarks ?? []) else { return nil }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(bookmarks)).map { String(decoding: $0, as: UTF8.self) }
+    }
+    private func saveBookmarks() {
+        draftVersion &+= 1
+        onChange?()
+        remote.edited()
+    }
+    private func updateBookmarks(source: String, oldSource: String?, cell: String, tab: String) {
+        let updated = bookmarks.map { $0.tab == tab && $0.cell == cell ? $0.rebased(from: oldSource, to: source) : $0 }
+        var seen = Set<String>()
+        let unique = updated.filter { seen.insert("\($0.tab.utf8.count):\($0.tab)\($0.cell.utf8.count):\($0.cell):\($0.line)").inserted }
+        if unique != bookmarks { bookmarks = unique; saveBookmarks() }
+        bookmarkSources[SourceKey(tab: tab, cell: cell)] = source
+    }
+    private func reconcileBookmarks(replace: Bool = false) {
+        guard let snapshot else { return }
+        let key = "sputnik.code-bookmarks.v1:" + URL(fileURLWithPath: snapshot.path).standardizedFileURL.path
+        if bookmarksDocument != documentIdentity || replace {
+            bookmarksDocument = documentIdentity
+            bookmarkStorageKey = key; bookmarkSources = [:]; activeBookmark = nil; bookmarksVisible = false
+            savedBookmarks = snapshot.saved_bookmarks ?? []; bookmarks = snapshot.bookmarks ?? []
+            let legacy = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([NotebookCodeBookmark].self, from: $0) } ?? []
+            for item in legacy where !bookmarks.contains(where: { $0.id == item.id || ($0.tab == item.tab && $0.cell == item.cell && $0.line == item.line) }) {
+                if bookmarks.count < 2000 { bookmarks.append(item) }
+            }
+            legacyBookmarksPending = !legacy.isEmpty && legacy.allSatisfy { item in
+                bookmarks.contains { $0.id == item.id || ($0.tab == item.tab && $0.cell == item.cell && $0.line == item.line) }
+            }
+        }
+        for tab in snapshot.tabs {
+            for cell in tab.cells where tab.kind == "module" || cell.kind == "code" {
+                let cellID = tab.kind == "module" ? "" : cell.id
+                let source = source(for: cell, in: tab), old = bookmarkSources[SourceKey(tab: tab.id, cell: cellID)]
+                if old != source { updateBookmarks(source: source, oldSource: old, cell: cellID, tab: tab.id) }
+            }
+        }
+    }
+    @discardableResult
+    func revealBookmark(_ bookmark: NotebookCodeBookmark) -> Bool {
+        guard canNavigate, !boardEditorOpen, let (tab, cell) = bookmarkTarget(bookmark) else { return false }
+        let source = source(for: cell, in: tab)
+        navigationRevision &+= 1
+        selectedTabID = tab.id; selectedBoardID = nil; bookPage = nil; selectedCellID = cell.id
+        cellNavigation = NotebookCellNavigation(location: .init(tab: tab.id, cell: cell.id),
+            selection: .init(source: source, characters: bookmark.selection(in: source)))
+        activeBookmark = bookmark.id
+        requestSearchWindow?(false)
+        return true
+    }
+    func advanceBookmark(_ direction: Int) {
+        let available = bookmarks.filter { bookmarkTarget($0) != nil }
+        guard !available.isEmpty else { return }
+        let current = available.firstIndex { $0.id == activeBookmark }
+        let next = current.map { ($0 + direction + available.count) % available.count } ?? (direction < 0 ? available.count - 1 : 0)
+        _ = revealBookmark(available[next])
     }
 
     // Return the values that a text block may interpolate. Values are
@@ -1884,6 +2206,7 @@ final class NotebookModel: ObservableObject {
     }
     func editSource(_ source: String, cell: NotebookCell, tab: NotebookTab) {
         guard canEdit else { return }
+        updateBookmarks(source: source, oldSource: self.source(for: cell, in: tab), cell: tab.kind == "module" ? "" : cell.id, tab: tab.id)
         let key = SourceKey(tab: tab.id, cell: cell.id)
         // During execution the next host snapshot contains the submitted
         // buffer, not necessarily the snapshot currently displayed. Reverting
@@ -1891,6 +2214,7 @@ final class NotebookModel: ObservableObject {
         if !executingWorker && !remote.busy && source == cell.source { drafts.removeValue(forKey: key) }
         else { drafts[key] = SourceDraft(source: source, formatting: nil) }
         draftVersion &+= 1
+        if searchVisible { search.schedule(scopedSearchFields()) }
         pauseForCodeDrafts()
         onChange?()
         remote.edited()
@@ -1901,6 +2225,7 @@ final class NotebookModel: ObservableObject {
         if !executingWorker && !remote.busy && source == cell.source && sameFormatting(formatting, cell.formatting) { drafts.removeValue(forKey: key) }
         else { drafts[key] = SourceDraft(source: source, formatting: formatting) }
         draftVersion &+= 1
+        if searchVisible { search.schedule(scopedSearchFields()) }
         // Inert text edits must not suspend live code watchers.
         pauseForCodeDrafts()
         onChange?()
@@ -1917,6 +2242,7 @@ final class NotebookModel: ObservableObject {
     }
     func selectTab(_ tab: NotebookTab, completion: (() -> Void)? = nil) {
         guard canNavigate else { return }
+        searchInspectionBoard = nil
         navigationRevision &+= 1
         let revision = navigationRevision
         let selected = { [weak self] in
@@ -1936,12 +2262,88 @@ final class NotebookModel: ObservableObject {
             if success { selected() }
         }
     }
+    @discardableResult
+    func revealSearchMatch(_ match: NotebookSearchMatch, focus: Bool = true) -> Bool {
+        guard let field = search.fields[match.fieldKey], field.origin.documentId == documentIdentity.uuidString,
+              let current = searchFields().first(where: { $0.key == field.key }),
+              current.text.utf16.elementsEqual(field.text.utf16),
+              match.rangeUtf16.start >= 0, match.rangeUtf16.end >= match.rangeUtf16.start,
+              match.rangeUtf16.end <= current.text.utf16.count else {
+            search.error = "Match changed. Refresh search."; return false
+        }
+        if boardEditorOpen && !(field.origin.kind == "board" && field.origin.ownerId == searchBoardDraft?.id) {
+            search.error = "Finish or cancel Board Designer before opening another page."; return false
+        }
+        navigationRevision &+= 1
+        let origin = field.origin
+        if origin.kind == "board" {
+            guard let board = (searchBoardDraft?.id == origin.ownerId ? searchBoardDraft : snapshot?.boards?.first { $0.id == origin.ownerId }) else { return false }
+            if !boardEditorOpen {
+                if let tab = controller(for: board) {
+                    selectedTabID = tab.id; selectedBoardsBySheet[tab.id] = board.id
+                    if boardWindowSheetID != nil { boardWindowSheetID = tab.id }
+                }
+                bookPage = nil; selectedBoardID = boardWindowSheetID == nil ? board.id : nil
+                searchInspectionBoard = board.id
+            }
+        } else {
+            guard let tab = snapshot?.tabs.first(where: { $0.id == origin.ownerId }),
+                  let cell = tab.cells.first(where: { $0.id == origin.cellId }) else { return false }
+            selectedTabID = tab.id; selectedBoardID = nil; bookPage = nil; selectedCellID = cell.id
+            let selection = field.representation == "source" ? NotebookSourceSelection(source: field.text, characters: match.rangeUtf16.nsRange, focus: focus) : nil
+            cellNavigation = NotebookCellNavigation(location: .init(tab: tab.id, cell: cell.id), selection: selection)
+        }
+        searchNavigation = .init(origin: origin, text: field.text, representation: field.representation, range: match.rangeUtf16, focus: focus)
+        if focus && !boardEditorOpen { requestSearchWindow?(origin.kind == "board" && boardWindowSheetID != nil) }
+        return true
+    }
+    func advanceSearch(_ direction: Int, focus: Bool = true) {
+        guard !boardEditorOpen, !search.busy, !search.replacing, !search.matches.isEmpty else { return }
+        search.step(direction)
+        _ = revealSearchMatch(search.matches[search.selected], focus: focus)
+    }
     func newProject() { requestNew?() }
     func openProject() { requestOpen?() }
     func clearError() { error = nil }
 
-    private func accept(_ state: NotebookSnapshot, freshResultsFor: Set<String> = []) {
+    private func clearExecutionErrors(in tabs: Set<String>) {
+        pendingExecutionDiagnostics.formUnion(tabs)
+        if let snapshot { self.snapshot = withoutPendingExecutionErrors(snapshot) }
+    }
+
+    private func acknowledgeWorkerGrants(_ grants: [String], in tabs: Set<String>) {
+        objectWillChange.send()
+        for tab in tabs { diagnosticGrants[tab] = grants }
+    }
+
+    func grantUpdateRequiresRerun(for message: String, in tab: NotebookTab) -> Bool {
+        let required = notebookRequiredGrants(for: message)
+        guard !required.isEmpty, let grants = diagnosticGrants[tab.id] else { return false }
+        return (try? missingWorkerGrants(required, from: grants).isEmpty) == true
+    }
+
+    private func withoutPendingExecutionErrors(_ snapshot: NotebookSnapshot) -> NotebookSnapshot {
+        var state = snapshot
+        for index in state.tabs.indices where pendingExecutionDiagnostics.contains(state.tabs[index].id) {
+            state.tabs[index].environment_error = ""
+            state.tabs[index].module_errors = []
+            for cell in state.tabs[index].cells.indices {
+                state.tabs[index].cells[cell].error = ""
+                state.tabs[index].cells[cell].diagnostics = []
+                state.tabs[index].cells[cell].error_ranges = []
+            }
+        }
+        return state
+    }
+
+    private func accept(_ state: NotebookSnapshot, freshResultsFor: Set<String> = [], replaceBookmarks: Bool = false) {
         let oldTab = activeTab?.id
+        // Source saves and remote polling may still carry the previous run's
+        // diagnostics. Only a fresh execution result can publish errors again.
+        pendingExecutionDiagnostics.subtract(freshResultsFor)
+        for tab in freshResultsFor { diagnosticGrants.removeValue(forKey: tab) }
+        pendingExecutionDiagnostics.formIntersection(state.tabs.map(\.id))
+        let state = withoutPendingExecutionErrors(state)
         snapshot = state
         packageRuntime.reconcile(state.boards ?? [])
         for tab in state.tabs where freshResultsFor.contains(tab.id) {
@@ -1978,6 +2380,7 @@ final class NotebookModel: ObservableObject {
             selectedCellID = activeTab?.selected_cell ?? activeTab?.cells.first?.id ?? ""
         }
         updateBoardWindowSheet()
+        reconcileBookmarks(replace: replaceBookmarks)
         onChange?()
     }
 
@@ -2000,11 +2403,15 @@ final class NotebookModel: ObservableObject {
                 self.drafts.removeAll()
                 self.retainedResults = [:]; self.suppressedResults = []; self.observedResetEpochs = []
                 self.remoteResultRuns = [:]; self.invalidatedResults = []
+                self.pendingExecutionDiagnostics = []
+                self.diagnosticGrants = [:]
                 self.editorFailures.removeAll()
                 self.audioSession.close()
                 self.resourceUsage.open(project: state.path)
                 self.runHistory.open(project: state.path); self.pendingRunHistory = [:]; self.workerLastContact = nil; self.runtimeTelemetry = [:]; self.runtimeSampleDates = [:]
                 self.documentIdentity = identity
+                self.pendingImageSelections = [:]
+                self.showPermissionReview = false
                 self.selectedBoardID = nil
                 self.boardWindowSheetID = nil
                 self.selectedBoardsBySheet = [:]
@@ -2026,6 +2433,7 @@ final class NotebookModel: ObservableObject {
                 }
             }
             self.error = error
+            if state != nil { self.checkPermissionHandoff() }
             self.onChange?()
             completion?(state != nil)
         }
@@ -2056,6 +2464,13 @@ final class NotebookModel: ObservableObject {
                  text: String = "", commandCellID: String? = nil, completion: ((Bool) -> Void)? = nil) {
         guard !dependencyOperationActive || ["restart_worker", "worker_environment", "worker_grants", "book_worker_grants"].contains(action) else { completion?(false); return }
         guard !busy, snapshot != nil else { completion?(false); return }
+        if action == "image_select" {
+            guard let target = tab ?? activeTab, let channel = commandCellID ?? cell?.id, let index = Int(text) else {
+                error = "Choose an image channel and a valid image index."; completion?(false); return
+            }
+            selectImage(index, channel: channel, tab: target, completion: completion)
+            return
+        }
         do {
             if action == "save", tab == nil, case .markdown(let path) = bookPage {
                 try saveMarkdown([path])
@@ -2084,6 +2499,7 @@ final class NotebookModel: ObservableObject {
                 else {
                     let id = action == "run_all" ? target.cells.first(where: { $0.kind == "code" })?.id : (commandCellID ?? targetCell?.id)
                     guard let id else { error = "This sheet has no code cell."; completion?(false); return }
+                    error = nil
                     beginRunHistory(tab: target, cell: action == "run_all" ? nil : id, action: action)
                     remote.run(sheet: sheet, cell: id, all: action == "run_all") { completion?($0) }
                 }
@@ -2138,6 +2554,12 @@ final class NotebookModel: ObservableObject {
         }
         busy = true
         error = nil
+        if executes && !["action_run", "periodic_run", "periodic_tick"].contains(action) {
+            let tabs = ["set_input", "set_inputs", "set_cell_inputs"].contains(action)
+                ? Set(snapshot?.tabs.filter { $0.kind == "sheet" }.map(\.id) ?? [])
+                : Set([target?.id].compactMap { $0 })
+            clearExecutionErrors(in: tabs)
+        }
         let navigation = navigationRevision
         if executes {
             executingTargetID = action == "action_run" || action.hasPrefix("periodic_") ? text + ":" + (commandCellID ?? "") : target?.id
@@ -2145,8 +2567,10 @@ final class NotebookModel: ObservableObject {
         }
         liveTab = action == "action_run" || action.hasPrefix("periodic_") ? "" : target?.id ?? ""
         trackExecution(isolatedExecution && executes)
+        let submittedBookmarks = bookmarks
         worker.execute(edits: edits, document: documentIdentity, action: action, tab: target?.id ?? "",
                        cell: commandCellID ?? targetCell?.id ?? "", text: text,
+                       bookmarks: bookmarkPayload,
                        trustNative: executes && nativeTrusted) { [weak self] state, error in
             guard let self else { return }
             self.busy = false
@@ -2184,6 +2608,13 @@ final class NotebookModel: ObservableObject {
                 let fresh: Set<String> = !executes ? [] : ["set_input", "set_inputs", "set_cell_inputs"].contains(action)
                     ? Set(state.tabs.map(\.id)) : Set([target?.id].compactMap { $0 })
                 self.accept(state, freshResultsFor: fresh)
+                if error == nil && ["save", "save_all"].contains(action) {
+                    self.savedBookmarks = submittedBookmarks
+                    if self.legacyBookmarksPending {
+                        UserDefaults.standard.removeObject(forKey: self.bookmarkStorageKey)
+                        self.legacyBookmarksPending = false
+                    }
+                }
             }
             if ["run", "run_all", "apply"].contains(action), let target, let state = state ?? self.snapshot {
                 self.finishRunHistory(tab: target.id, state: state, failure: error)
@@ -2246,6 +2677,7 @@ final class NotebookModel: ObservableObject {
         closeCompletions.append(completion)
         guard !closing else { return }
         closing = true
+        pendingImageSelections = [:]
         packageRuntime.stopAll()
         boardWindowSheetID = nil
         periodicBoardVisible = nil

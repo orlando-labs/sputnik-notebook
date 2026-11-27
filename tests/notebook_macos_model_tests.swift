@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 private struct ModelTestFailure: Error, CustomStringConvertible {
@@ -25,6 +26,22 @@ private struct NotebookModelRegressionTests {
         do {
             try FileManager.default.createDirectory(at: root,
                                                    withIntermediateDirectories: false)
+            if CommandLine.arguments.contains("--remote-saved-results") {
+                try await testRemoteSavedResults(root: root)
+                print("PASS Swift remote saved results: reset, reopen, rich channels, source edits and failure")
+                return
+            }
+            if CommandLine.arguments.contains("--sidebar-reorder") {
+                try await testSidebarReordering(model, url: root.appendingPathComponent("sidebar.sputnikbook"))
+                await shutdown(model)
+                print("PASS sidebar order: persistence, selection, drafts, references, invalid moves and conflicts")
+                return
+            }
+            if CommandLine.arguments.contains("--carousel-navigation") {
+                try await testCarouselNavigation(root: root)
+                print("PASS carousel navigation: no global busy, immediate selection, rapid clicks, drafts and queued commands")
+                return
+            }
             try writeProject(first, title: "Model Test", cellIDs: ["101", "102"])
             try writeProject(second, title: "Second Project", cellIDs: ["901"])
 
@@ -35,6 +52,7 @@ private struct NotebookModelRegressionTests {
             try testFigurePanels()
             try testNumericChartSampling()
             try await testNumberedStructures(model, url: root.appendingPathComponent("numbered.sputnikbook"))
+            try await testSidebarReordering(model, url: root.appendingPathComponent("sidebar.sputnikbook"))
             try await testBookFiles(model, root: root)
             try await testBoards(model, url: root.appendingPathComponent("board.sputnikbook"))
             try await testDraftsTabsAndStructures(model, first: first)
@@ -46,6 +64,7 @@ private struct NotebookModelRegressionTests {
                                                                  second: second)
             try await testIsolatedWorker(url: root.appendingPathComponent("isolated.sputnikbook"))
             try await testExecutionNavigation(url: root.appendingPathComponent("navigation.sputnikbook"))
+            try await testExecutionErrorReset(root: root)
             try await testRetainedResults(root: root)
             try await testStopwatch(root: root)
             try await testEnvironmentTiming(root: root)
@@ -54,6 +73,7 @@ private struct NotebookModelRegressionTests {
             try await testModuleErrorsFromBoards(root: root)
             try await testDefaultModuleAndWatch(url: root.appendingPathComponent("unified.sputnikbook"))
             try await testWorkerGrants(root: root)
+            try await testCarouselNavigation(root: root)
             try await testCellIDs(root: root)
             try await testResourcePolicies(root: root)
             try await testRemoteCallbacksCannotEditAnotherDocument(root: root)
@@ -324,6 +344,61 @@ private struct NotebookModelRegressionTests {
     }
 
     @MainActor
+    private static func testSidebarReordering(_ model: NotebookModel, url: URL) async throws {
+        let opened = await open(model, url: url, create: true)
+        try require(opened, "open sidebar fixture")
+        let main = model.activeTab!, original = main.cells[0].source
+        _ = await perform(model, "new_sheet", text: "second")
+        _ = await perform(model, "new_sheet", text: "third")
+        _ = await perform(model, "new_module", text: "helper")
+        let module = model.activeTab!
+        let first = NotebookBoard(id: "first", title: "First", sheet: "main", columns: 2, components: [])
+        let second = NotebookBoard(id: "second", title: "Second", sheet: "third", columns: 2, components: [])
+        for board in [first, second] {
+            let saved = await withCheckedContinuation { c in model.saveBoard(board) { c.resume(returning: $0) } }
+            try require(saved, model.error ?? "save sidebar board")
+        }
+        model.editSource("raise \"must not run or save\"\n", cell: main.cells[0], tab: main)
+        let generation = model.snapshot!.environment_generation
+        func move(_ kind: String, _ id: String, _ target: String) async -> Bool {
+            await withCheckedContinuation { c in model.moveSidebarItem(kind, id: id, to: target) { c.resume(returning: $0) } }
+        }
+        let moved = await move("sheet", "third", "main")
+        try require(moved && model.sidebarIDs("sheet") == ["third", "main", "second"], "move last sheet to first")
+        try require(model.selectedBoardID == second.id && model.activeTab?.id == module.id, "reorder preserves board and tab selection")
+        let boardMoved = await move("board", "first", "second")
+        try require(boardMoved && model.sidebarIDs("board") == ["second", "first"], "move board downward")
+        try require(model.snapshot!.boards!.first!.sheet == "third" && model.selectedBoardID == second.id, "controller bindings and selected board remain stable")
+        await withCheckedContinuation { c in model.selectTab(module) { c.resume() } }
+        let down = await move("sheet", "third", "second")
+        try require(down && model.sidebarIDs("sheet") == ["main", "second", "third"] && model.activeTab?.id == module.id, "move sheet down keeps module selection")
+        let last = await move("sheet", "second", "third")
+        try require(last && model.sidebarIDs("sheet") == ["main", "third", "second"], "adjacent downward move")
+        try require(model.hasUnsavedChanges && model.snapshot!.tabs.first { $0.id == main.id }!.cells[0].source == "raise \"must not run or save\"\n", "unsaved source survives reordering")
+        try require(model.snapshot!.environment_generation == generation && model.runHistory.runs.isEmpty, "reordering is inert")
+        let manifest = url.appendingPathComponent("project.json")
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as! [String: Any]
+        let sheets = raw["sheets"] as! [[String: Any]]
+        try require(((sheets[0]["cells"] as! [[String: Any]])[0]["source"] as! String) == original, "reordering does not save draft source")
+        try require(model.sidebarMoveTarget("sheet", id: "main", offset: -1) == nil && model.sidebarMoveTarget("sheet", id: "second", offset: 1) == nil, "list boundaries have no move target")
+        let invalid = await move("sheet", "main", "first")
+        try require(!invalid && model.sidebarIDs("sheet") == ["main", "third", "second"], "cross-section drop is rejected")
+        let same = await move("board", "first", "first")
+        try require(!same, "self drop is ignored")
+        let invalidCommand = await withCheckedContinuation { c in
+            model.perform("move_sheet", text: "missing", commandCellID: "main") { c.resume(returning: $0) }
+        }
+        try require(!invalidCommand && model.sidebarIDs("sheet") == ["main", "third", "second"], "core rejects stale IDs without mutation")
+        let bytes = try String(contentsOf: manifest, encoding: .utf8)
+        try (bytes + "\n").write(to: manifest, atomically: true, encoding: .utf8)
+        let conflicted = await move("sheet", "third", "main")
+        try require(!conflicted && model.sidebarIDs("sheet") == ["main", "third", "second"], "external manifest conflict leaves order intact")
+        let reopened = await open(model, url: url)
+        try require(reopened && model.sidebarIDs("board") == ["second", "first"] && model.sidebarIDs("sheet") == ["main", "third", "second"], "both orders survive reopening")
+        try require(model.snapshot!.tabs.first { $0.id == main.id }!.cells[0].source == original, "only explicit Save persists source")
+    }
+
+    @MainActor
     private static func testBookFiles(_ model: NotebookModel, root: URL) async throws {
         let book = root.appendingPathComponent("files.sputnikbook")
         let opened = await open(model, url: book, create: true)
@@ -493,7 +568,9 @@ private struct NotebookModelRegressionTests {
                 model.stopExecution(force: force)
                 for _ in 0..<500 where completion == nil { try await Task.sleep(nanoseconds: 10_000_000) }
                 let stopped = model.activeTab!
-                let value = model.stopwatches(in: stopped, channel: "cancel").items.first!.elapsed_ms
+                let stoppedTimers = model.stopwatches(in: stopped, channel: "cancel")
+                try require(!stoppedTimers.items.isEmpty, "cancelled run retains its own stopwatch: \(stopped.cells[1].error)")
+                let value = stoppedTimers.items.first!.elapsed_ms
                 try await Task.sleep(nanoseconds: 150_000_000)
                 try require(!model.stopwatches(in: stopped, channel: "cancel").running && model.stopwatches(in: stopped, channel: "cancel").items.first!.elapsed_ms == value,
                             "Stop and Force Stop freeze stopwatch presentation")
@@ -509,6 +586,112 @@ private struct NotebookModelRegressionTests {
     }
 
     @MainActor
+    private static func testRemoteSavedResults(root: URL) async throws {
+        func option(_ name: String) -> String { CommandLine.arguments[CommandLine.arguments.firstIndex(of: name)! + 1] }
+        let url = root.appendingPathComponent("remote-saved.sputnikbook")
+        let storage = root.appendingPathComponent("remote-settings")
+        try writeProject(url, title: "Remote saved", cellIDs: ["1"])
+        let source = "score = 42\nnotebook.images(\"examples\", [{data: [255], width: 1, height: 1, format: :gray}])\nnotebook.chart_point(\"loss\", 0, 0.25)\nscore\n"
+        let model = NotebookModel(remoteExecutable: option("--core"), remoteStorage: storage)
+        let opened = await open(model, url: url)
+        try require(opened, "open remote saved fixture")
+        func cell() -> NotebookCell { model.activeTab!.cells[0] }
+        func result() -> NotebookCellResult? { model.presentation(for: cell(), in: model.activeTab!).result }
+        func wait(_ message: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<1000 {
+                if condition() { return }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            throw ModelTestFailure(description: message + ": " + (model.error ?? model.remote.status))
+        }
+        do {
+            model.editSource(source, cell: cell(), tab: model.activeTab!)
+            let saved = await perform(model, "save_all")
+            try require(saved, "save remote source")
+            var server = NotebookServer(); server.name = "Saved artifacts fixture"; server.ssh = false; server.url = option("--url")
+            let token = try String(contentsOfFile: option("--token")).trimmingCharacters(in: .whitespacesAndNewlines)
+            try model.remote.addServer(server, token: token); model.remote.choose(server.id)
+            try await wait("connect") { model.remote.connected && !model.remote.busy && model.remote.projectID != nil }
+            let ran = await perform(model, "run_all")
+            try require(ran, "run remote source")
+            try await wait("remote result") { result()?.text == "42" && result()?.previous == false }
+            var reset: Bool?
+            model.remote.restart(sheet: "main") { reset = $0 }
+            try await wait("reset restores saved result") { reset == true && !model.remote.busy && result()?.text == "42" && result()?.previous == true }
+            try require(cell().images?.first?.images.count == 1 && cell().charts?.first?.points.count == 1, "remote reset restores images and chart samples")
+            let runIDs = model.remote.runs.map(\.id)
+            await shutdown(model)
+            let reopened = await open(model, url: url)
+            try require(reopened, "reopen remote book")
+            try await wait("reattach saved outputs") { model.remote.connected && !model.remote.busy && result()?.text == "42" && result()?.previous == true }
+            try require(model.remote.runs.map(\.id) == runIDs, "restoration never starts another run")
+            model.editSource("99\n", cell: cell(), tab: model.activeTab!)
+            try require(result()?.previous == true, "edited source keeps labelled previous output")
+            let reran = await perform(model, "run_all")
+            try require(reran, "run new remote source")
+            try await wait("fresh remote result") { result()?.text == "99" && result()?.previous == false }
+            model.editSource("1 / 0\n", cell: cell(), tab: model.activeTab!)
+            let failed = await perform(model, "run_all")
+            try require(failed, "dispatch remote failure")
+            try await wait("error preserves successful result") { !cell().ok && result()?.text == "99" && result()?.previous == true }
+            model.editSource("import task\ntask.sleep(3000)\n42\n", cell: cell(), tab: model.activeTab!)
+            let retry = await perform(model, "run_all")
+            try require(retry, "dispatch remote retry")
+            try await wait("remote retry starts") { model.remote.active && model.executingCells["sheet:main"] != nil }
+            try require(cell().error.isEmpty && model.executionIssues(in: model.activeTab!).isEmpty && result()?.text == "99",
+                        "remote retry clears previous diagnostics while retaining the last successful result")
+            try await Task.sleep(nanoseconds: 800_000_000)
+            try require(model.remote.active && cell().error.isEmpty && model.executionIssues(in: model.activeTab!).isEmpty,
+                        "remote polling cannot restore errors from the previous run")
+            try await wait("remote retry completes") { !model.remote.active && result()?.text == "42" && result()?.previous == false }
+            await shutdown(model)
+        } catch { await shutdown(model); throw error }
+    }
+
+    @MainActor
+    private static func testExecutionErrorReset(root: URL) async throws {
+        let url = root.appendingPathComponent("error-reset.sputnikbook")
+        try writeProject(url, title: "Error reset", cellIDs: ["701"])
+        let model = NotebookModel()
+        do {
+            let opened = await open(model, url: url)
+            try require(opened && model.isolatedExecution, "open execution error reset fixture")
+            let tab = model.activeTab!, cell = tab.cells[0]
+            model.editSource("import task\ntask.sleep(600)\n1 / 0\n", cell: cell, tab: tab)
+            _ = await perform(model, "run_all")
+            let failed = model.activeTab!
+            try require(!failed.cells[0].error.isEmpty && !model.executionIssues(in: failed).isEmpty,
+                        "failed run publishes cell diagnostics")
+            var completion: Bool?
+            model.perform("run_all") { completion = $0 }
+            let starting = model.activeTab!
+            try require(completion == nil && starting.cells[0].error.isEmpty &&
+                        starting.cells[0].diagnostics?.isEmpty != false && starting.cells[0].error_ranges?.isEmpty != false &&
+                        model.executionIssues(in: starting).isEmpty,
+                        "rerun immediately clears the old cell error, banner and source highlights")
+            for _ in 0..<500 where model.executingCells[tab.id] == nil && completion == nil {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try require(completion == nil && model.executingCells[tab.id] == cell.id &&
+                        model.activeTab!.cells[0].error.isEmpty && model.executionIssues(in: model.activeTab!).isEmpty,
+                        "old diagnostics stay cleared while the next run is executing")
+            for _ in 0..<500 where completion == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+            try require(completion == true && !model.activeTab!.cells[0].error.isEmpty &&
+                        !model.executionIssues(in: model.activeTab!).isEmpty,
+                        "a new failure publishes its own diagnostics after completion")
+            let current = model.activeTab!
+            model.editSource("import task\ntask.sleep(600)\n42\n", cell: current.cells[0], tab: current)
+            completion = nil
+            model.perform("run_all") { completion = $0 }
+            try require(model.activeTab!.cells[0].error.isEmpty, "corrected rerun clears the previous failure immediately")
+            for _ in 0..<500 where completion == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+            try require(completion == true && model.activeTab!.cells[0].result == "42" && model.executionIssues(in: model.activeTab!).isEmpty,
+                        "successful rerun leaves no old diagnostics")
+            await shutdown(model)
+        } catch { await shutdown(model); throw error }
+    }
+
+    @MainActor
     private static func testRetainedResults(root: URL) async throws {
         let model = NotebookModel()
         let url = root.appendingPathComponent("retained.sputnikbook")
@@ -521,7 +704,7 @@ private struct NotebookModelRegressionTests {
             let opened = await open(model, url: url)
             try require(opened && model.retainCellResults, "retention is enabled by default")
             var (tab, cell) = current()
-            let source = "[{:name: \"kept\", :value: 42}]\n"
+            let source = "notebook.images(\"examples\", [{data: [255, 0, 0], width: 1, height: 1, format: :rgb}])\nnotebook.chart_point(\"loss\", 0, 0.25)\nnotebook.progress(\"training\", 10, 10, \"epochs\", true)\n[{:name: \"kept\", :value: 42}]\n"
             model.editSource(source, cell: cell, tab: tab)
             let ran = await perform(model, "run_all")
             try require(ran && result()?.previous == false && result()?.text.contains("kept") == true,
@@ -581,11 +764,17 @@ private struct NotebookModelRegressionTests {
             let reran = await perform(model, "run_all")
             try require(reran && result()?.text == captured.text, "a new successful result replaces the retained snapshot")
             let restarted = await perform(model, "restart_worker")
-            try require(restarted && result() == nil, "worker restart clears both current and retained result presentation")
+            try require(restarted && result()?.previous == true && result()?.text == captured.text, "worker restart restores the inert saved result")
             let saved = await perform(model, "save_all")
-            try require(saved && result() == nil, "an inert host snapshot cannot resurrect results after restart")
+            try require(saved && result()?.previous == true && result()?.text == captured.text, "saving source preserves the previous run result")
             let fresh = await perform(model, "run_all")
-            try require(fresh && result()?.previous == false, "only a new evaluation restores a result after restart")
+            try require(fresh && result()?.previous == false, "a new evaluation replaces the previous run result")
+            await shutdown(model)
+            let restored = await open(model, url: url)
+            try require(restored && result()?.previous == true && result()?.text == captured.text && current().1.dirty,
+                        "reopening restores saved data without evaluating code")
+            try require(current().1.images?.first?.images.count == 1 && current().1.charts?.first?.points.count == 1 && current().1.progress?.first?.done == true,
+                        "Swift presentation restores image, chart and finished progress channels")
             await shutdown(model)
         } catch {
             model.stopExecution(force: true)
@@ -653,6 +842,64 @@ private struct NotebookModelRegressionTests {
             await shutdown(model)
             throw error
         }
+    }
+
+    @MainActor
+    private static func testCarouselNavigation(root: URL) async throws {
+        let model = NotebookModel(remoteStorage: root.appendingPathComponent("carousel-settings"))
+        let book = root.appendingPathComponent("carousel.sputnikbook")
+        try writeProject(book, title: "Carousel", cellIDs: ["1"])
+        do {
+            let opened = await open(model, url: book)
+            try require(opened, model.error ?? "open carousel fixture")
+            let board = NotebookBoard(id: "images", title: "Images", sheet: "main", columns: 1, components: [
+                NotebookBoardComponent(id: "gallery", kind: "image_carousel", title: "Gallery", image_id: "gallery", image_allow_load: true, image_allow_read: true)
+            ])
+            let saved = await withCheckedContinuation { c in model.saveBoard(board) { c.resume(returning: $0) } }
+            try require(saved, model.error ?? "save carousel board")
+            let tab = model.activeTab!, cell = tab.cells[0]
+            let source = "notebook.images(\"gallery\", [{data: [0], width: 1, height: 1, format: :gray, caption: \"First\"}, {data: [127], width: 1, height: 1, format: :gray, caption: \"Second\"}, {data: [255], width: 1, height: 1, format: :gray, caption: \"Third\"}])\n42\n"
+            model.editSource(source, cell: cell, tab: tab)
+            let ran = await perform(model, "run_all", tab: tab)
+            try require(ran && model.activeTab!.cells[0].ok, model.error ?? model.activeTab!.cells[0].error)
+            let frames = model.imageSeries("gallery", in: model.activeTab!)!.images
+            let imported = await withCheckedContinuation { c in
+                model.editImages(frames, caption: "Gallery", selected: 0, board: board, component: board.components[0]) { c.resume(returning: $0) }
+            }
+            try require(imported, model.error ?? "prepare readable image collection")
+            let current = model.activeTab!, currentCell = current.cells[0]
+            model.editSource("99\n", cell: currentCell, tab: current)
+            var busyChanges: [Bool] = []
+            let observation = model.$busy.dropFirst().sink { busyChanges.append($0) }
+            var completed = 0, successful = true
+            for index in [1, 2, 0, 2] {
+                model.selectImage(index, channel: "gallery", tab: current) { success in
+                    completed += 1; successful = successful && success
+                }
+                try require(!model.busy && model.canNavigate && model.canRun(current), "carousel clicks keep the notebook controls available")
+                try require(model.imageSelection("gallery", in: current) == index, "selection changes before the async command finishes")
+            }
+            for _ in 0..<300 where completed != 4 { try await Task.sleep(nanoseconds: 10_000_000) }
+            observation.cancel()
+            try require(completed == 4 && successful && busyChanges.isEmpty, "rapid carousel clicks never publish a global disabled state")
+            try require(model.imageSelection("gallery", in: current) == 2, "older replies cannot overwrite the most recent frame")
+            try require(model.activeTab!.cells[0].source == source && model.source(for: currentCell, in: current) == "99\n" && model.activeTab!.cells[0].result == "42", "browsing neither flushes source drafts nor reruns cells")
+
+            var selectionCompleted = false, keptBusy = false
+            model.selectImage(0, channel: "gallery", tab: current) { success in
+                selectionCompleted = success; keptBusy = model.busy
+            }
+            let savedDraft = await perform(model, "save_all")
+            try require(savedDraft && selectionCompleted && keptBusy && !model.busy, "a selection reply cannot clear busy while a later save owns it")
+            try require(model.imageSelection("gallery", in: model.activeTab!) == 0, "normal command snapshots keep the selected image")
+            let refreshed = model.activeTab!, refreshedCell = refreshed.cells[0]
+            model.editSource("notebook.read_image(\"gallery\")[:caption]\n", cell: refreshedCell, tab: refreshed)
+            let read = await perform(model, "run_all", tab: refreshed)
+            try require(read && model.activeTab!.cells[0].result.contains("First"), "the runtime receives the committed carousel selection: \(model.activeTab!.cells[0].result) / \(model.activeTab!.cells[0].error)")
+            let failed = await withCheckedContinuation { c in model.selectImage(99, channel: "gallery", tab: model.activeTab!) { c.resume(returning: $0) } }
+            try require(!failed && !model.busy && model.imageSelection("gallery", in: model.activeTab!) == 0, "an invalid selection rolls back without disabling the notebook")
+            await shutdown(model)
+        } catch { await shutdown(model); throw error }
     }
 
     @MainActor
@@ -830,7 +1077,7 @@ private struct NotebookModelRegressionTests {
         document["boards"] = []
         document["modules"] = [["id": "helpers", "path": "helpers.s"]]
         let package = Bundle.main.executableURL!.deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("sputnik-lang/packages/progressbar").path
+            .deletingLastPathComponent().appendingPathComponent("progressbar").path
         document["dependencies"] = [["path": package, "auto_import": false]]
         try JSONSerialization.data(withJSONObject: document).write(to: url.appendingPathComponent("project.json"))
         let savedModule = "package helpers\nexport answer\ndef answer(): 42\n"
@@ -1558,6 +1805,16 @@ private struct NotebookModelRegressionTests {
                 try require(range.start_line == line, "\(name): wrong module source line \(range.start_line)")
                 let diagnostics = model.sourceDiagnostics(for: module.cells[0], in: module)
                 try require(diagnostics.contains { $0.range?.start_line == line }, "\(name): module page shows the sheet's error and highlights its source")
+                var rerun: Bool?
+                model.perform("run_all", tab: sheet) { rerun = $0 }
+                let starting = model.snapshot!.tabs.first { $0.id == sheet.id }!
+                try require(rerun == nil && starting.environment_error.isEmpty && starting.module_errors?.isEmpty != false &&
+                            model.executionIssues(in: starting).isEmpty && model.sourceDiagnostics(for: module.cells[0], in: module).isEmpty,
+                            "\(name): rerun immediately clears module errors from the board and source")
+                for _ in 0..<500 where rerun == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+                let failedAgain = model.snapshot!.tabs.first { $0.id == sheet.id }!
+                try require(rerun == true && !model.executionIssues(in: failedAgain).isEmpty,
+                            "\(name): repeated module failure publishes fresh diagnostics")
                 model.showExecutionIssue(issue)
                 let deadline = Date().addingTimeInterval(5)
                 while (model.activeBoard != nil || model.cellNavigation?.selection?.range != range) && Date() < deadline {

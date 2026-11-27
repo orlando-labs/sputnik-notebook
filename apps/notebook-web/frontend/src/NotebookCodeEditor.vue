@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { notebookBookmarksKey, type BookmarkTarget } from './bookmarks'
 import { sputnikTokens } from './sputnik-syntax'
 import { markdownTokens } from './markdown-syntax'
 import { diagnosticSelection, sourceLines, type CodeDiagnostic } from './diagnostics'
-const props = defineProps<{ modelValue: string; label: string; sourceId?: string; rows?: number; readonly?: boolean; disabled?: boolean; diagnostics?: CodeDiagnostic[]; stale?: boolean; diagnosticsTruncated?: boolean; placeholder?: string; sputnik?: boolean; markdown?: boolean; maxBytes?: number; revealDiagnostic?: CodeDiagnostic }>()
+const props = defineProps<{ modelValue: string; label: string; sourceId?: string; rows?: number; readonly?: boolean; disabled?: boolean; diagnostics?: CodeDiagnostic[]; stale?: boolean; diagnosticsTruncated?: boolean; placeholder?: string; sputnik?: boolean; markdown?: boolean; maxBytes?: number; revealDiagnostic?: CodeDiagnostic; bookmarkTarget?: BookmarkTarget; revealSearch?: import('./search').SearchNavigation }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; keydown: [event: KeyboardEvent] }>()
+const bookmarkContext = inject(notebookBookmarksKey, undefined)
+const bookmarkEditable = computed(() => bookmarkContext?.canEdit() === true)
+const bookmarkLines = computed(() => props.bookmarkTarget && bookmarkContext ? bookmarkContext.lines(props.bookmarkTarget, buffer.value) : [])
+const caretLine = ref(0)
+function updateCaret() { if (input.value) caretLine.value = buffer.value.slice(0, input.value.selectionStart).split('\n').length - 1 }
+function toggleBookmark(line = caretLine.value) {
+  if (!props.bookmarkTarget || !bookmarkContext || !bookmarkEditable.value || composing.value || props.disabled) return
+  bookmarkContext.toggle(props.bookmarkTarget, buffer.value, line)
+}
 const rowHeight = 20, topPadding = 14
 const normalize = (source: string) => source.replace(/\r\n?/g, '\n')
 const input = ref<HTMLTextAreaElement>(), highlight = ref<HTMLPreElement>(), buffer = ref(normalize(props.modelValue)), composing = ref(false)
@@ -91,6 +101,9 @@ function edit(event: Event) {
   void nextTick(syncScroll)
 }
 function key(event: KeyboardEvent) {
+  if (event.key === 'F2' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && props.bookmarkTarget && !composing.value && !event.isComposing) {
+    event.preventDefault(); updateCaret(); toggleBookmark(); return
+  }
   emit('keydown', event)
   if (event.defaultPrevented || event.isComposing || composing.value || props.readonly || props.disabled) return
   if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && input.value) {
@@ -110,20 +123,36 @@ function go(diagnostic: CodeDiagnostic) {
   })
 }
 watch(() => props.revealDiagnostic, diagnostic => { if (diagnostic) void nextTick(() => go(diagnostic)) })
+function revealSearch() {
+  const request = props.revealSearch, target = input.value
+  if (!request || !target || composing.value || normalize(request.text) !== buffer.value) return
+  const start = normalize(request.text.slice(0, request.range.start)).length, end = normalize(request.text.slice(0, request.range.end)).length
+  if (end > buffer.value.length) return
+  if (request.focus !== false) target.focus({ preventScroll: true })
+  target.setSelectionRange(start, end)
+  const line = buffer.value.slice(0, start).split('\n').length - 1
+  target.scrollTop = Math.max(0, topPadding + line * rowHeight - target.clientHeight / 2); syncScroll()
+}
+watch(() => props.revealSearch?.id, () => { void nextTick(revealSearch) }, { immediate: true })
+onMounted(() => { void nextTick(revealSearch) })
 defineExpose({ focus: () => input.value?.focus() })
 </script>
 <template>
   <div class="sputnik-editor-host">
+    <div v-if="bookmarkTarget && bookmarkContext" class="code-bookmark-toolbar"><button type="button" class="plain text-button" :aria-pressed="bookmarkLines.includes(caretLine)" :disabled="disabled || composing || !bookmarkEditable" title="Toggle bookmark at cursor (Ctrl/⌘ F2)" @mousedown.prevent @click="updateCaret(); toggleBookmark()">{{ bookmarkLines.includes(caretLine) ? '◆ Remove bookmark' : '◇ Bookmark line' }}</button></div>
     <div class="sputnik-code-editor" :class="{ 'syntax-plain': !paintText }" data-testid="sputnik-editor">
-      <div class="code-gutter" :style="{ '--line-digits': Math.max(3, String(lineCount).length) }" aria-hidden="true">
-        <span v-for="row in visibleRows" :key="row.number" :class="{ 'code-line-error': row.error }" :style="{ top: row.top + 'px' }">{{ row.number }}</span>
+      <div class="code-gutter" :class="{ 'code-gutter-bookmarks': bookmarkTarget && bookmarkContext }" :style="{ '--line-digits': Math.max(3, String(lineCount).length) }">
+        <template v-for="row in visibleRows" :key="row.number">
+          <span :class="{ 'code-line-error': row.error }" :style="{ top: row.top + 'px' }" aria-hidden="true">{{ row.number }}</span>
+          <button v-if="bookmarkTarget && bookmarkContext" type="button" class="code-bookmark-toggle" :class="{ bookmarked: bookmarkLines.includes(row.number - 1) }" :style="{ top: row.top + 'px' }" :aria-label="`${bookmarkLines.includes(row.number - 1) ? 'Remove' : 'Add'} bookmark at line ${row.number}`" :aria-pressed="bookmarkLines.includes(row.number - 1)" :disabled="disabled || composing || !bookmarkEditable" :title="`${bookmarkLines.includes(row.number - 1) ? 'Remove' : 'Add'} bookmark at line ${row.number}`" @mousedown.prevent @click="toggleBookmark(row.number - 1)">{{ bookmarkLines.includes(row.number - 1) ? '◆' : '◇' }}</button>
+        </template>
       </div>
       <div class="code-editor-surface">
         <div v-if="annotations.length" class="code-error-lines" :style="{ height: viewport.height + 'px' }" aria-hidden="true">
           <div v-for="row in visibleRows.filter(row => row.error)" :key="row.number" class="code-line-error" :data-error-line="row.number" :style="{ top: row.top + 'px' }" />
         </div>
         <pre v-if="paintText" ref="highlight" class="code-highlight" :style="{ width: viewport.width + 'px', height: viewport.height + 'px' }" aria-hidden="true"><span v-for="(segment, index) in segments" :key="index" :class="['syntax-' + segment.kind, { 'code-error-range': segment.error }]">{{ segment.text }}</span>{{ buffer.endsWith('\n') ? ' ' : '' }}</pre>
-        <textarea :id="sourceId" ref="input" class="code-input" :value="buffer" :aria-label="label" :rows="rows || Math.min(24, Math.max(3, lineCount + 1))" :readonly="readonly" :disabled="disabled" :placeholder="placeholder" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" @input="edit" @scroll="syncScroll" @keydown="key" @compositionstart="composing = true" @compositionend="composing = false; edit($event)" />
+        <textarea :id="sourceId" ref="input" class="code-input" :value="buffer" :aria-label="label" :rows="rows || Math.min(24, Math.max(3, lineCount + 1))" :readonly="readonly" :disabled="disabled" :placeholder="placeholder" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" @select="updateCaret" @click="updateCaret" @keyup="updateCaret" @input="edit($event); updateCaret()" @scroll="syncScroll" @keydown="key" @compositionstart="composing = true" @compositionend="composing = false; edit($event)" />
       </div>
     </div>
     <p v-if="!bounded" class="source-note code-editor-notice">Syntax preview is limited to 256 Ki UTF-16 units, 4000 lines and 20000 tokens. Complete source remains editable and is saved intact.</p>

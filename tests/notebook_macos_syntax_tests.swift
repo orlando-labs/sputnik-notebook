@@ -11,6 +11,9 @@ private enum NotebookMacOSSyntaxTests {
     static func main() throws {
         try unicodeRangesAndNumbers()
         try sequencingAndScopedExitKeywords()
+        try keywordArgumentLabels()
+        try symbolLiterals()
+        try functionCallNames()
         try commentsDoNotEatCode()
         try stringsWinOverKeywordsAndComments()
         try relativeImportStrings()
@@ -20,7 +23,9 @@ private enum NotebookMacOSSyntaxTests {
         try applyingColorPreservesText()
         try markdownRanges()
         try editorDiagnosticRanges()
+        try editorUndoSurvivesCellLifecycle()
         try editorCoordinatorPreservesSelectionUndoAndIME()
+        try externalSourceStartsNewUndoHistory()
         try greekLetterTokenReplacement()
         try editorGreekLetterReplacement()
         try editorSmartIndentation()
@@ -82,6 +87,9 @@ private enum NotebookMacOSSyntaxTests {
     }
 
     private static func unicodeRangesAndNumbers() throws {
+        require(SputnikSyntax.tokens(in: "x??42").contains {
+            $0.text == "??" && $0.category == .operator
+        }, "null coalescing is one operator token")
         let source = "π = 0x2A + 1.5e+2\nЖар = true\n"
         let tokens = SputnikSyntax.tokens(in: source)
         let pi = try token("π", in: tokens, category: .identifier)
@@ -162,6 +170,154 @@ private enum NotebookMacOSSyntaxTests {
         }
     }
 
+    private static func keywordArgumentLabels() throws {
+        let sources: [(String, [String])] = [
+            (#"notebook.show(p, id:, caption: "Loss", live: true, throttle_ms: 600)"#,
+             ["id", "caption", "live", "throttle_ms"]),
+            ("def show_figure(p, caption: \"\", live: false):", ["caption", "live"]),
+            ("outer(inner(live: true), caption: \"Loss\")", ["live", "caption"]),
+            ("show(\n  # Previous plots\n  live: true,\n  id:\n)", ["live", "id"]),
+            ("show(next: 1, then: 2)", ["next", "then"]),
+            ("show(style::amber)", ["style"]),
+            ("show(метка: \"😀\", π: 1)", ["метка", "π"]),
+            ("show(live:", ["live"]),
+            ("show(options: {live: true}, data: items[start:finish], id:)", ["options", "live", "data", "id"]),
+            ("{sample_count:, train_count:, val_count:, test_count:, device: cfg[:device], quick: cfg[:quick]}",
+             ["sample_count", "train_count", "val_count", "test_count", "device", "quick"]),
+            ("{outer: {inner: 1}, rows: [{count: 2}], total:}", ["outer", "inner", "rows", "count", "total"]),
+            ("{\n  # Map keys\n  метка: \"😀\",\n  π: 1\n}", ["метка", "π"]),
+            ("{ready?: true, save!: false, spaced : 1}", ["ready?", "save!", "spaced"]),
+            ("show(ready?: true, spaced : 1)", ["ready?", "spaced"]),
+            (#"{"key": value, :explicit: :symbol, count: local_value}"#, ["count"]),
+            ("if ready:\n  show(:live, \"caption: live:\") # live: true", []),
+            ("items.each |item|:\n  if item:\n    print(item)", []),
+            ("show((if ready:\n  value))", []),
+        ]
+        for (source, expected) in sources {
+            let labels = SputnikSyntax.tokens(in: source).filter { $0.category == .argumentLabel }
+            require(labels.map(\.text) == expected, "Arguments, parameters and map keys share label styling: " + source)
+            for label in labels {
+                require((source as NSString).substring(with: label.range) == label.text,
+                        "Argument label ranges preserve Unicode source offsets")
+            }
+        }
+        let source = "show(live: true)"
+        let storage = NSTextStorage(string: source)
+        SputnikSyntax.apply(to: storage)
+        let label = try token("live", in: SputnikSyntax.tokens(in: source), category: .argumentLabel)
+        require(storage.string == source &&
+                storage.attribute(.foregroundColor, at: label.range.location, effectiveRange: nil) as? NSColor
+                    == NotebookPalette.syntaxArgument,
+                "Keyword argument coloring reaches text storage without changing source")
+        let mapSource = "{sample_count:, device: cfg[:device]}"
+        let mapStorage = NSTextStorage(string: mapSource)
+        SputnikSyntax.apply(to: mapStorage)
+        for name in ["sample_count", "device"] {
+            let key = try token(name, in: SputnikSyntax.tokens(in: mapSource), category: .argumentLabel)
+            require(mapStorage.string == mapSource &&
+                    mapStorage.attribute(.foregroundColor, at: key.range.location, effectiveRange: nil) as? NSColor
+                        == NotebookPalette.syntaxArgument,
+                    "Map keys use the same color as keyword arguments without changing source")
+        }
+        let preset = NotebookPalette.currentPreset
+        defer { NotebookPalette.select(preset) }
+        for preset in NotebookColorPreset.allCases {
+            NotebookPalette.select(preset)
+            for name: NSAppearance.Name in [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
+                NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+                    func luminance(_ color: NSColor) -> Double {
+                        let rgb = color.usingColorSpace(.sRGB)!
+                        func linear(_ channel: CGFloat) -> Double {
+                            let value = Double(channel)
+                            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+                        }
+                        return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+                            + 0.0722 * linear(rgb.blueComponent)
+                    }
+                    let background = luminance(NotebookPalette.nativeEditor)
+                    for category: SputnikSyntaxCategory in [.argumentLabel, .symbol, .functionCall] {
+                        let foreground = luminance(SputnikSyntax.color(for: category))
+                        require((max(foreground, background) + 0.05) / (min(foreground, background) + 0.05) >= 4.5,
+                                "\(category.rawValue) remains readable in \(preset.title), \(name)")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func symbolLiterals() throws {
+        let sources: [(String, [String])] = [
+            (":amber", [":amber"]),
+            ("style = :amber\nmode = :reflect", [":amber", ":reflect"]),
+            ("cfg[:device]\ncfg[?:classes]", [":device", ":classes"]),
+            ("show(style: :amber, mode::reflect, id:)", [":amber", ":reflect"]),
+            ("[:then, :next, :ready?, :save!, :Baseline]", [":then", ":next", ":ready?", ":save!", ":Baseline"]),
+            ("{:key: :value, mode: :reflect}", [":key", ":value", ":reflect"]),
+            ("message = \"😀\"\n[:метка, :π]", [":метка", ":π"]),
+            ("return :ok\nnext :skipped\nbreak :cancelled", [":ok", ":skipped", ":cancelled"]),
+            (":ok then next :skipped", [":ok", ":skipped"]),
+            ("case :kind\nwhen :known:\n  :result", [":kind", ":known", ":result"]),
+            ("value = 1; :ok", [":ok"]),
+            ("if ready:run()\nelse:wait()\nitems.each |item|:work(item)", []),
+            ("items[start:finish]\nshow(mode:reflect, id:)\n{key:value}", []),
+            ("text = \"literal :amber\"\n# :reflect\n:device", [":device"]),
+        ]
+        for (source, expected) in sources {
+            let symbols = SputnikSyntax.tokens(in: source).filter { $0.category == .symbol }
+            require(symbols.map(\.text) == expected, "Symbols must remain distinct from colon separators: " + source)
+            for symbol in symbols {
+                require((source as NSString).substring(with: symbol.range) == symbol.text,
+                        "Symbol ranges include their colon and preserve Unicode source offsets")
+            }
+        }
+        let source = "show(style: :amber)"
+        let tokens = SputnikSyntax.tokens(in: source)
+        let storage = NSTextStorage(string: source)
+        SputnikSyntax.apply(to: storage)
+        let symbol = try token(":amber", in: tokens, category: .symbol)
+        require(storage.string == source &&
+                storage.attribute(.foregroundColor, at: symbol.range.location, effectiveRange: nil) as? NSColor
+                    == NotebookPalette.syntaxSymbol,
+                "Symbol coloring includes the colon without changing source")
+        _ = try token("then", in: SputnikSyntax.tokens(in: ":ok then next :skipped"), category: .keyword)
+    }
+
+    private static func functionCallNames() throws {
+        let sources: [(String, [String])] = [
+            ("show_train_plots(channel, curve_plot(points))", ["show_train_plots", "curve_plot"]),
+            ("torch.tensor(values).to(device: :cpu).sum()", ["tensor", "to", "sum"]),
+            ("model.train!\nloss.backward!\noptimizer.step!", ["train!", "backward!", "step!"]),
+            ("check(ready?(x), save!())", ["check", "ready?", "save!"]),
+            ("items.map |item|: normalize(item)\nitems.each:\n  process(_1)", ["map", "normalize", "each", "process"]),
+            ("obj.next() then obj.then()\nobj.get(:key)\nobj.Set(value)", ["next", "then", "get", "Set"]),
+            ("callback.?.(42)\nobj.factory.()\nobj.?.predict(x)", ["callback", "factory", "predict"]),
+            ("fit \t (x)\ntrain(", ["fit", "train"]),
+            ("f\n(value)", []),
+            ("def fit(x):\n  model.predict(x)\ndef self.run(): null\ndef Model.train!(): null", ["predict"]),
+            ("handler = &fit\nmethod = &Model#predict\nother = &Namespace.run\nfit = 42", []),
+            ("show(callback:, style: :fit, caption: \"train()\") # predict()", ["show"]),
+            ("model.parameters\nitems.count\noptions[:method]\nmodel = Model()", []),
+            ("message = \"😀\"\nвычислить(π)\nмодель.обучить!()", ["вычислить", "обучить!"]),
+        ]
+        for (source, expected) in sources {
+            let calls = SputnikSyntax.tokens(in: source).filter { $0.category == .functionCall }
+            require(calls.map(\.text) == expected, "Call names stay distinct from declarations, references and values: " + source)
+            for call in calls {
+                require((source as NSString).substring(with: call.range) == call.text,
+                        "Call name ranges preserve Unicode offsets and method suffixes")
+            }
+        }
+        let source = "model.predict(x)"
+        let storage = NSTextStorage(string: source)
+        SputnikSyntax.apply(to: storage)
+        let call = try token("predict", in: SputnikSyntax.tokens(in: source), category: .functionCall)
+        require(storage.string == source &&
+                storage.attribute(.foregroundColor, at: call.range.location, effectiveRange: nil) as? NSColor
+                    == NotebookPalette.syntaxCall,
+                "Call names receive their muted color without rewriting source")
+        _ = try token("then", in: SputnikSyntax.tokens(in: "model.train! then finish()"), category: .keyword)
+    }
+
     private static func commentsDoNotEatCode() throws {
         let source = "value = 1\n# if true\nvalue = 2 #{outside}\ncall#method\n"
         let tokens = SputnikSyntax.tokens(in: source)
@@ -230,7 +386,7 @@ private enum NotebookMacOSSyntaxTests {
         )
         let editor = CodeEditor(text: binding)
         let coordinator = editor.makeCoordinator()
-        let textView = UndoTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 100))
+        let textView = FocusTrackingTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 100))
         coordinator.install(textView)
         textView.isRichText = false
         textView.allowsUndo = true
@@ -259,6 +415,94 @@ private enum NotebookMacOSSyntaxTests {
                     "external snapshots must not replace active marked IME text")
             textView.unmarkText()
         }
+    }
+
+    private static func editorUndoSurvivesCellLifecycle() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: window.contentView!.bounds)
+        window.contentView = container
+        let first = FocusTrackingTextView(frame: container.bounds)
+        first.isRichText = false
+        first.allowsUndo = true
+        first.string = "first"
+        container.addSubview(first)
+        window.makeFirstResponder(first)
+
+        func edit(_ view: FocusTrackingTextView, _ suffix: String) {
+            window.makeFirstResponder(view)
+            view.breakUndoCoalescing()
+            view.undoManager?.groupsByEvent = false
+            view.undoManager?.beginUndoGrouping()
+            view.insertText(suffix, replacementRange: NSRange(location: view.string.utf16.count, length: 0))
+            view.undoManager?.endUndoGrouping()
+            view.breakUndoCoalescing()
+        }
+
+        edit(first, "!")
+        autoreleasepool {
+            let second = FocusTrackingTextView(frame: container.bounds)
+            second.isRichText = false
+            second.allowsUndo = true
+            second.string = "second"
+            container.addSubview(second)
+            edit(second, "?")
+            window.makeFirstResponder(first)
+            first.undo(nil)
+            require(first.string == "first" && second.string == "second?",
+                    "Undo must change only the focused cell, even when another cell was edited last")
+            first.redo(nil)
+            require(first.string == "first!" && second.string == "second?",
+                    "Redo must restore only the focused cell")
+            second.removeFromSuperview()
+        }
+        first.undo(nil)
+        require(first.string == "first", "Undo must remain safe after an edited sibling is removed")
+        first.redo(nil)
+
+        window.makeFirstResponder(nil)
+        first.removeFromSuperview()
+        container.addSubview(first)
+        window.makeFirstResponder(first)
+        first.undo(nil)
+        require(first.string == "first", "Reattaching a live editor must preserve its undo history")
+        require(window.undoManager?.canUndo != true && window.undoManager?.canRedo != true,
+                "The window must not keep native text operations for disposable cell editors")
+    }
+
+    private static func externalSourceStartsNewUndoHistory() throws {
+        var source = "answer = 42"
+        let coordinator = CodeEditor(text: Binding(get: { source }, set: { source = $0 })).makeCoordinator()
+        let view = FocusTrackingTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 100))
+        coordinator.install(view)
+        view.isRichText = false
+        view.allowsUndo = true
+        view.string = source
+        view.undoManager?.groupsByEvent = false
+        view.undoManager?.beginUndoGrouping()
+        view.insertText("!", replacementRange: NSRange(location: source.utf16.count, length: 0))
+        view.undoManager?.endUndoGrouping()
+        require(view.undoManager?.canUndo == true, "Typing must create an undo action without a window")
+
+        // Matching runtime snapshots must preserve local history.
+        coordinator.flushPendingSource(in: view)
+        require(view.undoManager?.canUndo == true, "An unchanged snapshot must preserve Undo")
+        source = "x"
+        coordinator.replaceExternalSource(source, in: view)
+        require(view.string == source && view.undoManager?.canUndo == false && view.undoManager?.canRedo == false,
+                "A replacement source must discard operations referring to the previous buffer")
+        view.undo(nil)
+        require(view.string == "x" && source == "x", "Undo must not replay stale ranges after external replacement")
+
+        view.undoManager?.beginUndoGrouping()
+        view.insertText("y", replacementRange: NSRange(location: 1, length: 0))
+        view.undoManager?.endUndoGrouping()
+        view.undo(nil)
+        require(view.string == "x" && source == "x", "Typing after a replacement must still support Undo")
+        source = "new baseline"
+        coordinator.replaceExternalSource(source, in: view)
+        require(view.undoManager?.canRedo == false, "A replacement source must also discard stale Redo")
     }
 
     private static func editorDiagnosticRanges() throws {
@@ -314,6 +558,9 @@ private enum NotebookMacOSSyntaxTests {
                 "A string map key must keep its spelling while the value is replaced")
         require(completed("{alpha", with: ":") == "{α:", "A bare map key is an identifier")
         require(completed("{α: alpha", with: "}") == "{α: α}", "A bare map value is an identifier")
+        require(SputnikGreekLetters.replacement(in: "{alpha: 1}", range: NSRange(location: 6, length: 0),
+                                               insertedText: " ")?.text == "α ",
+                "Coloring an existing map key preserves Greek letter replacement while editing its name")
         for source in ["\"alpha", "'alpha", "r\"alpha", "\"\"\"alpha", "# alpha", "value = 1 # alpha",
                        "alpha_value", "alpha1", "alphabeta", "alphaЖ", "Жalpha", "αalpha", "aLpHa"] {
             require(completed(source) == source + " ", "Strings, comments and longer names must be preserved: " + source)
@@ -322,7 +569,7 @@ private enum NotebookMacOSSyntaxTests {
             require(completed("alpha", with: delimiter) == "alpha" + delimiter,
                     "Postfixes, quotes and bulk pasted code must not trigger replacement")
         }
-        for source in ["alpha?", "alpha!", "@alpha", "@@Alpha!", "😀 Ж = alpha"] {
+        for source in ["alpha?", "alpha!", "@alpha", "@@Alpha!", ":alpha", ":Alpha?", ":alpha!", "object.alpha!", "😀 Ж = alpha"] {
             let expected = source.replacingOccurrences(of: "alpha", with: "α")
                 .replacingOccurrences(of: "Alpha", with: "Α") + " "
             require(completed(source) == expected, "Suffixes, sigils and UTF-16 offsets must be preserved")
@@ -335,7 +582,7 @@ private enum NotebookMacOSSyntaxTests {
     private static func editorSmartIndentation() throws {
         var source = ""
         let coordinator = CodeEditor(text: Binding(get: { source }, set: { source = $0 }), substituteGreekLetters: false).makeCoordinator()
-        let view = UndoTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 120))
+        let view = FocusTrackingTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 120))
         coordinator.install(view)
         view.isRichText = false; view.allowsUndo = true
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -371,7 +618,7 @@ private enum NotebookMacOSSyntaxTests {
         var source = ""
         let editor = CodeEditor(text: Binding(get: { source }, set: { source = $0 }))
         let coordinator = editor.makeCoordinator()
-        let textView = UndoTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 100))
+        let textView = FocusTrackingTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 100))
         coordinator.install(textView)
         textView.isRichText = false
         textView.allowsUndo = true
@@ -458,13 +705,5 @@ private enum NotebookMacOSSyntaxTests {
     private static func require(_ condition: @autoclosure () -> Bool,
                                 _ message: String) {
         precondition(condition(), message)
-    }
-}
-
-private final class UndoTextView: FocusTrackingTextView {
-    private let stableUndoManager = UndoManager()
-
-    override var undoManager: UndoManager? {
-        stableUndoManager
     }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { axisTicks, paperGridLines, parseScene, plotFrame, type Viewport } from '../src/plot'
+import { axisTicks, drawPlot, legendLayout, paperGridLines, parseScene, plotFrame, type Viewport } from '../src/plot'
 
 function fixture() {
   return {
@@ -29,6 +29,24 @@ test('paper scene validates bounded pixels, style, steps, and legacy compatibili
     v => { v.version = 1 },
   ]
   for (const change of bad) { const altered = structuredClone(source); change(altered); expect(parseScene(JSON.stringify(altered), 480, 360)).toBeNull() }
+})
+test('axis name keeps a bottom inset on empty charts and charts with a legend', () => {
+  const source = parseScene(JSON.stringify(fixture()), 480, 360)!
+  for (const size of [11, 24]) for (const legend of [[], [{ name: 'train', color: '#a7513f' }]]) {
+    const scene = { ...source, padding: 44, paper: undefined, bounds: [0, 0, 1, 1] as Viewport,
+      typography: { size, color: '#1f2937' }, title: 'baseline cross-entropy', x_label: 'Epoch', legend }
+    const labels: { text: string; y: number; size: number }[] = []
+    const ctx = new Proxy({ font: '', fillText(text: string, _x: number, y: number) {
+      labels.push({ text, y, size: parseFloat(this.font) })
+    } }, { get(target, key) { return key in target ? target[key as keyof typeof target] : () => {} } })
+    drawPlot(ctx as unknown as CanvasRenderingContext2D, scene, scene.bounds, 940, 420)
+    const label = labels.find(v => v.text === 'Epoch')!
+    expect(label.y + label.size).toBeLessThanOrEqual(420 - legendLayout(scene, 940).height - 12)
+    const noAxes = plotFrame({ ...scene, axes: false, legend: [] }, scene.bounds, 940, 420)
+    expect(noAxes.y + noAxes.height).toBe(420 - 44)
+    const noName = plotFrame({ ...scene, x_label: '', legend: [] }, scene.bounds, 940, 420)
+    expect(noName.y + noName.height).toBe(420 - Math.max(44, size + 24))
+  }
 })
 test('major paper lines and ticks agree through zoom, pan, Y direction, and aspect', () => {
   const scene = parseScene(JSON.stringify(fixture()), 480, 360)!

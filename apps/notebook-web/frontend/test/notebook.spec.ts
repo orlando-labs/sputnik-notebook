@@ -71,6 +71,7 @@ test('legacy project initialization is explicit, idempotent, and saving is inert
   await page.getByRole('button', { name: 'Move cell 2 up', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Text cell 1', exact: true })).toHaveValue('Experiment notes\nExpected result: 42.')
   await page.getByRole('button', { name: 'New sheet', exact: true }).click()
+  await page.getByRole('button', { name: 'Create sheet', exact: true }).click()
   await page.getByRole('textbox', { name: 'Sheet title', exact: true }).fill('Second sheet')
   await page.getByRole('textbox', { name: 'Code cell 1', exact: true }).fill('"Saved without running"\n')
   await page.keyboard.press('ControlOrMeta+s')

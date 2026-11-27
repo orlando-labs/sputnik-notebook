@@ -1,6 +1,7 @@
 #ifndef SPUTNIK_NOTEBOOK_CORE_H
 #define SPUTNIK_NOTEBOOK_CORE_H
 #include <stddef.h>
+#include "search.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,11 @@ char *sputnik_notebook_disk_export(SputnikNotebook *, char **error);
 int sputnik_notebook_restore_document(SputnikNotebook *, const char *document, char **error);
 int sputnik_notebook_remote_result(SputnikNotebook *, const char *sheet,
     const char *document, const unsigned char *bytes, size_t size, int stale, char **error);
+// Inert previous successful outputs, filtered by newline-separated cell IDs.
+// Empty bytes and IDs clear that sheet's saved presentation. Never touches VM state.
+// previous marks matching successful host cells stale after a reset epoch.
+int sputnik_notebook_remote_saved_result(SputnikNotebook *, const char *sheet,
+    const char *document, const unsigned char *bytes, size_t size, const char *cell_ids, int previous, char **error);
 char *sputnik_notebook_remote_live(const unsigned char *bytes, size_t size, char **error);
 // Inert historical snapshot. Uses only the immutable execution document and
 // presentation bytes; never reads project files or changes an editor/runtime.

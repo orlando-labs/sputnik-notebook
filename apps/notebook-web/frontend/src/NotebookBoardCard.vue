@@ -41,6 +41,10 @@ onMounted(() => {
 })
 onUnmounted(() => splitObserver?.disconnect())
 const panelPrefix = 'board-panel-' + crypto.randomUUID()
+watch(() => props.context.searchNavigation?.id, () => {
+  const target = props.context.searchNavigation?.origin.panelPath.find(item => item.componentId === props.component.id)
+  if (target) { selected.value = target.panelId; expanded.value = true }
+}, { immediate: true })
 watch(() => props.component.panels?.map(panel => panel.id).join('\0'), () => { if (!props.component.panels?.some(panel => panel.id === selected.value)) selected.value = props.component.panels?.[0]?.id || '' })
 const effectiveComponent = computed(() => props.component.kind === 'image_carousel' ? { ...props.component, kind: 'image', image_allow_save: props.component.image_allow_save === true } : props.component.kind === 'image' ? { ...props.component, image_allow_save: props.component.image_allow_save === true } : props.component)
 const isDisplay = computed(() => displayKinds.includes(effectiveComponent.value.kind as typeof displayKinds[number]))
@@ -73,7 +77,8 @@ function tabKey(event: KeyboardEvent, index: number) {
 }
 </script>
 <template>
-  <section class="board-card" :class="{ 'board-container-card': ['group', 'tabs', 'split'].includes(component.kind) }" :style="{ textAlign: component.h_align === 'center' ? 'center' : component.h_align === 'trailing' ? 'right' : 'left' }" :aria-label="component.title" :data-h-align="component.h_align || 'stretch'" :data-v-align="component.v_align || 'top'" :data-board-component="component.id" :data-kind="component.kind" data-testid="board-card">
+  <section class="board-card" :class="{ 'board-container-card': ['group', 'tabs', 'split'].includes(component.kind), 'search-target': context.searchNavigation?.origin.componentId === component.id }" :style="{ textAlign: component.h_align === 'center' ? 'center' : component.h_align === 'trailing' ? 'right' : 'left' }" :aria-label="component.title" :data-h-align="component.h_align || 'stretch'" :data-v-align="component.v_align || 'top'" :data-board-component="component.id" :data-kind="component.kind" data-testid="board-card" tabindex="-1">
+    <p v-if="presentation.previous_run && !isDisplay && !['text', 'result', 'log'].includes(component.kind)" class="muted">Previous run · saved outputs</p>
     <NotebookPackageBoard v-if="component.kind === 'package_board'" :component="component" :context="context" />
     <template v-else-if="depth < 8 && component.panels && ['group', 'tabs', 'split'].includes(component.kind)">
       <template v-if="component.kind === 'group'"><button class="plain board-group-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '▾' : '▸' }} {{ component.title }}</button><div v-show="expanded"><NotebookBoardGrid v-if="component.panels[0]" :rows="component.panels[0].rows" :components="component.panels[0].components" :context="context" :depth="depth + 1" /></div></template>
@@ -106,12 +111,12 @@ function tabKey(event: KeyboardEvent, index: number) {
       <NotebookTaskMonitor v-else-if="component.kind === 'task_monitor'" :context="context" />
       <NotebookArtifacts v-else-if="component.kind === 'artifacts'" :presentation="presentation" :context="context" />
       <NotebookResultInspector v-else-if="component.kind === 'result'" :presentation="presentation" />
-      <template v-else-if="component.kind === 'plot'"><NotebookRichOutput :rich="scopedRich" :identity="presentation.identity" /><p v-if="!scopedRich.displays.length" class="rich-unavailable">Figure unavailable</p></template>
-      <template v-else-if="component.kind === 'progress' || component.kind === 'stopwatch'"><NotebookTelemetry v-if="hasTelemetry" :rich="scopedRich" :active="presentation.active" :identity="presentation.identity" /><p v-else class="rich-unavailable">{{ component.kind === 'stopwatch' ? 'Waiting for stopwatch measurements' : 'Waiting for progress' }}</p></template>
+      <template v-else-if="component.kind === 'plot'"><NotebookRichOutput :rich="scopedRich" :identity="presentation.identity" :shadow="component.shadow" /><p v-if="!scopedRich.displays.length" class="rich-unavailable">Figure unavailable</p></template>
+      <template v-else-if="component.kind === 'progress' || component.kind === 'stopwatch'"><NotebookTelemetry v-if="hasTelemetry" :rich="scopedRich" :active="presentation.active" :identity="presentation.identity" :show-eta="component.show_eta" /><p v-else class="rich-unavailable">{{ component.kind === 'stopwatch' ? 'Waiting for stopwatch measurements' : 'Waiting for progress' }}</p></template>
       <NotebookLogViewer v-else-if="component.kind === 'log'" :presentation="presentation" />
       <template v-else-if="component.kind === 'run'"><button v-if="context.canExecute" :disabled="!context.canRun" @click="context.onRun(source!.id)">{{ component.title }}</button><p class="source-note">{{ context.canExecute ? 'Runs the saved source cell explicitly.' : 'Read-only runtime' }}</p></template>
       <p v-else class="rich-unavailable">This component is not available in the web board yet. Its saved settings are preserved.</p>
-      <p v-if="['text', 'result', 'log'].includes(component.kind) && presentation.stale" class="rich-stale-note">Previous data · stale</p>
+      <p v-if="['text', 'result', 'log'].includes(component.kind) && presentation.stale" class="rich-stale-note">{{ presentation.previous_run ? 'Previous run · saved outputs' : 'Previous data · stale' }}</p>
     </template>
     <p v-if="presentation.error" class="board-source-error" role="status">{{ presentation.error }}</p>
   </section>

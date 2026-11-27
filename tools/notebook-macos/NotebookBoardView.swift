@@ -67,10 +67,14 @@ struct NotebookBoardView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 GeometryReader { geometry in
+                    ScrollViewReader { proxy in
                     ScrollView([.horizontal, .vertical]) {
                         boardContent(tab: controller)
                         .frame(width: max(720, geometry.size.width - 48), alignment: .leading).padding(24)
                         .frame(minHeight: geometry.size.height, alignment: .topLeading)
+                    }
+                    .onAppear { revealSearch(proxy) }
+                    .onChange(of: model.searchNavigation) { revealSearch(proxy) }
                     }
                 }
             }
@@ -104,14 +108,28 @@ struct NotebookBoardView: View {
         }
     }
 
+    private func revealSearch(_ proxy: ScrollViewProxy) {
+        guard let request = model.searchNavigation, request.origin.ownerId == board.id, let component = request.origin.componentId else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            guard model.searchNavigation?.id == request.id else { return }
+            proxy.scrollTo("\(model.documentIdentity):\(board.id):\(component)", anchor: .center)
+        }
+    }
+
     private func gridView(rows: [NotebookBoardRow], components: [NotebookBoardComponent], tab: NotebookTab) -> AnyView {
         AnyView(VStack(spacing: 16) {
             ForEach(rows) { row in
                 NotebookBoardRowLayout(height: row.height) {
                     ForEach(components.filter { !$0.isService && $0.row == row.id }) { component in
                         boardItem(component, tab: tab, height: row.height)
+                            .environment(\.notebookSearchTable, model.searchNavigation.flatMap { request in
+                                guard request.origin.ownerId == board.id, request.origin.componentId == component.id, let table = request.origin.table else { return nil }
+                                return NotebookSearchTableRequest(id: request.id, target: table)
+                            })
+                            .overlay { if model.searchNavigation?.origin.ownerId == board.id && model.searchNavigation?.origin.componentId == component.id { RoundedRectangle(cornerRadius: 8).stroke(NotebookPalette.sputnik, lineWidth: 3).allowsHitTesting(false) } }
                             .id("\(model.documentIdentity):\(board.id):\(component.id)")
                             .layoutValue(key: BoardColumnSpan.self, value: component.columnSpan)
+                            .layoutValue(key: BoardGrowsForChartContent.self, value: component.kind == "live_chart")
                     }
                 }.clipped()
             }
@@ -131,7 +149,7 @@ struct NotebookBoardView: View {
         VStack(alignment: component.horizontalAlignment, spacing: 12) {
             if component.kind != "live_chart" && component.kind != "group" { Text(component.title).font(.headline) }
             if component.kind == "group", let panel = component.panels?.first {
-                NotebookGroupView(title: component.title, collapsed: component.settings.collapsed ?? false) {
+                NotebookGroupView(title: component.title, collapsed: component.settings.collapsed ?? false, reveal: model.searchNavigation?.origin.panelPath.contains(where: { $0.componentId == component.id }) == true ? model.searchNavigation?.id : nil) {
                     gridView(rows: panel.rows, components: panel.components, tab: tab)
                 }
             } else if component.kind == "split" {
@@ -142,12 +160,13 @@ struct NotebookBoardView: View {
                     if next.replaceComponent(updated) { model.saveBoard(next) { _ in } }
                 })
             } else if component.kind == "tabs" {
-                NotebookBoardTabsView(component: component, height: height.map { max(48, $0 - 72) }) { panel in
+                NotebookBoardTabsView(component: component, height: height.map { max(48, $0 - 72) }, revealPanel: model.searchNavigation?.origin.ownerId == board.id ? model.searchNavigation?.origin.panelPath.first(where: { $0.componentId == component.id })?.panelId : nil) { panel in
                     gridView(rows: panel.rows, components: panel.components, tab: tab)
                 }.id(component.id)
             } else if component.kind == "rich_text" {
                 NotebookTextCellView(content: component.text_content ?? NotebookTextContent(), mode: .run,
-                    markdown: component.text_mode == "markdown", variables: model.textVariables(in: tab))
+                    markdown: component.text_mode == "markdown", variables: model.textVariables(in: tab),
+                    reveal: model.searchNavigation?.origin.ownerId == board.id && model.searchNavigation?.origin.componentId == component.id ? model.searchNavigation?.textReveal : nil)
                     .accessibilityIdentifier("board-text-\(component.id)")
             } else if component.kind == "parameter_presets" {
                 NotebookPresetView(model: model, board: board, component: component)
@@ -197,7 +216,9 @@ struct NotebookBoardView: View {
                                       yLabel: component.y_label ?? "Y", stroke: component.stroke ?? "#d97706",
                                       yMin: component.y_min, yMax: component.y_max,
                                       xMin: component.x_min, xMax: component.x_max, running: model.executingWorker,
-                                      cellHeight: component.v_align == "stretch" ? height.map { max(48, $0 - 36 - (model.liveChartIsStale(channel, in: tab) ? 28 : 0)) } : nil)
+                                      cellHeight: component.v_align == "stretch" ? height.map { max(48, $0 - 36) } : nil,
+                                      appearance: NotebookLiveChartAppearance(rawValue: component.settings.chart_style ?? "") ?? .plain,
+                                      shadow: component.shadow ?? false)
                     .equatable()
                 if model.liveChartIsStale(channel, in: tab) {
                     Label("Previous samples · stale", systemImage: "clock")
@@ -210,12 +231,13 @@ struct NotebookBoardView: View {
                                   carousel: component.kind == "image_carousel", mode: component.image_mode ?? "fit",
                                   caption: component.caption ?? "",
                                   cellHeight: height.map { max(48, $0 - 72 - (stale ? 28 : 0)) },
+                                  maxImageHeight: component.image_max_height,
                                   selected: model.imageSelection(channel, in: tab),
                                   allowSave: component.image_allow_save ?? false, allowLoad: (component.image_allow_load ?? false) && model.selectedAsset(component) == nil,
                                   controlsDisabled: model.busy,
                                   onSelection: { if model.selectedAsset(component) == nil { model.selectImage($0, channel: channel, tab: tab) } },
                                   onEdit: { model.editImages($0, caption: $1, selected: $2, board: board, component: component) },
-                                  annotationBinding: model.annotationBinding(board: board, component: component))
+                                  annotationBinding: model.annotationBinding(board: board, component: component), shadow: component.shadow)
                     .id(component.id)
                 if stale {
                     Label("Previous images · stale", systemImage: "clock").font(.caption).foregroundStyle(NotebookPalette.sputnik)
@@ -223,13 +245,13 @@ struct NotebookBoardView: View {
             } else if let cell = tab.cells.first(where: { $0.id == component.cell && $0.kind == "code" }) {
                 if let kind = NotebookCellDisplayKind(rawValue: component.kind) {
                     NotebookCellDisplay(model: model, cell: cell, tab: tab, kind: kind,
-                        progressID: component.progress_id ?? "", tableID: component.table_id ?? "",
+                        progressID: component.progress_id ?? "", showETA: component.show_eta ?? false, tableID: component.table_id ?? "",
                         audioID: component.audio_id ?? "", showWaveform: component.show_waveform, showEmpty: true,
                         viewportHeight: height.map { max(48, $0 - 72) }, selectionBoard: board, selectionComponent: component)
                 } else if component.kind == "metric" {
                     NotebookMetricView(model: model, component: component, tab: tab, cell: cell)
                 } else if component.kind == "log" {
-                    NotebookLogView(cell: cell, stale: model.figureIsStale(for: cell, in: tab), height: height.map { max(48, $0 - 126) }, sourceLabel: tab.cellLabel(for: cell.id), output: model.output(for: cell, in: tab), running: model.executingCurrentWorker && model.liveCell(cell, in: tab)?.output_updated == true)
+                    NotebookLogView(model: model, tab: tab, cell: cell, stale: model.figureIsStale(for: cell, in: tab), height: height.map { max(48, $0 - 126) }, sourceLabel: tab.cellLabel(for: cell.id), output: model.output(for: cell, in: tab), running: model.executingCurrentWorker && model.liveCell(cell, in: tab)?.output_updated == true)
                 } else if component.kind == "artifacts" {
                     if model.remote.isSelected { unavailable("Remote artifact transfer is not available") }
                     else { NotebookArtifactBrowser(cell: cell, project: model.snapshot?.path ?? "", stale: model.figureIsStale(for: cell, in: tab), sourceLabel: tab.cellLabel(for: cell.id), updatedAt: model.componentUpdatedAt[tab.id + ":" + cell.id]) }
@@ -252,6 +274,7 @@ struct NotebookBoardView: View {
                 }
                 if !cell.error.isEmpty {
                     Text(cell.error).font(.caption).foregroundStyle(cell.dirty ? NotebookPalette.sputnik : NotebookPalette.error).textSelection(.enabled)
+                    NotebookGrantRecoveryButton(model: model, tab: tab, message: cell.error)
                 }
             } else { unavailable("Source cell unavailable") }
         }
@@ -314,6 +337,7 @@ struct NotebookDetachedBoardView: View {
         .foregroundStyle(NotebookPalette.ink)
         .tint(NotebookPalette.sputnik)
         .accessibilityIdentifier("detached-board-window")
+        .safeAreaInset(edge: .leading, spacing: 0) { if model.searchVisible && model.boardWindowFocused { NotebookSearchView(model: model) } }
         .alert("Notebook", isPresented: Binding(
             get: { model.error != nil && model.boardWindowFocused },
             set: { if !$0 { model.clearError() } }
@@ -334,10 +358,12 @@ struct NotebookDetachedBoardView: View {
 struct NotebookGroupView<Content: View>: View {
     let title: String
     var collapsed = false
+    var reveal: UUID? = nil
     @ViewBuilder var content: () -> Content
     @State private var expanded = true
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) { content().padding(.top, 12) } label: { Text(title).font(.headline) }
-            .onAppear { expanded = !collapsed }
+            .onAppear { expanded = reveal != nil || !collapsed }
+            .onChange(of: reveal) { if reveal != nil { expanded = true } }
     }
 }

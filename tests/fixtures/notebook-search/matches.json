@@ -1,0 +1,260 @@
+[
+  {
+    "name": "literal metacharacters",
+    "query": "a+b[0]",
+    "fields": [
+      {
+        "key": "module:m",
+        "text": "a+b[0] aab0"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "module:m",
+        "start": 0,
+        "end": 6,
+        "line": 1,
+        "column": 1
+      }
+    ]
+  },
+  {
+    "name": "unicode CRLF origin coordinates",
+    "query": "\\p{L}+",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "sheet:train:18446744073709551614",
+        "text": "😀я\r\nα=12\rloss"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "sheet:train:18446744073709551614",
+        "start": 2,
+        "end": 3,
+        "line": 1,
+        "column": 2
+      },
+      {
+        "fieldKey": "sheet:train:18446744073709551614",
+        "start": 5,
+        "end": 6,
+        "line": 2,
+        "column": 1
+      },
+      {
+        "fieldKey": "sheet:train:18446744073709551614",
+        "start": 10,
+        "end": 14,
+        "line": 3,
+        "column": 1
+      }
+    ]
+  },
+  {
+    "name": "multiline lookbehind backreference",
+    "query": "(?<=id:)([a-z]+)\\n\\1",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "module:training.optimizer",
+        "text": "id:alpha\nalpha\nid:beta\ngamma"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "module:training.optimizer",
+        "start": 3,
+        "end": 14,
+        "line": 1,
+        "column": 4
+      }
+    ]
+  },
+  {
+    "name": "post line anchors",
+    "query": "^loss$",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "board:a:panel:b:text",
+        "text": "none\nLoss\nloss2"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "board:a:panel:b:text",
+        "start": 5,
+        "end": 9,
+        "line": 2,
+        "column": 1
+      }
+    ]
+  },
+  {
+    "name": "unicode whole word",
+    "query": "я",
+    "wholeWord": true,
+    "fields": [
+      {
+        "key": "module:m",
+        "text": "я Я моя я_ я́"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "module:m",
+        "start": 0,
+        "end": 1,
+        "line": 1,
+        "column": 1
+      },
+      {
+        "fieldKey": "module:m",
+        "start": 2,
+        "end": 3,
+        "line": 1,
+        "column": 3
+      }
+    ]
+  },
+  {
+    "name": "case sensitive",
+    "query": "Loss",
+    "matchCase": true,
+    "fields": [
+      {
+        "key": "board:a:title",
+        "text": "loss Loss LOSS"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "board:a:title",
+        "start": 5,
+        "end": 9,
+        "line": 1,
+        "column": 6
+      }
+    ]
+  },
+  {
+    "name": "zero width advances past emoji",
+    "query": "(?=.)",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "sheet:a:1",
+        "text": "😀я"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "sheet:a:1",
+        "start": 0,
+        "end": 0,
+        "line": 1,
+        "column": 1
+      },
+      {
+        "fieldKey": "sheet:a:1",
+        "start": 2,
+        "end": 2,
+        "line": 1,
+        "column": 2
+      }
+    ]
+  },
+  {
+    "name": "empty alternative retry",
+    "query": "(?:|a)",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "sheet:a:1",
+        "text": "a"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "sheet:a:1",
+        "start": 0,
+        "end": 0,
+        "line": 1,
+        "column": 1
+      },
+      {
+        "fieldKey": "sheet:a:1",
+        "start": 0,
+        "end": 1,
+        "line": 1,
+        "column": 1
+      },
+      {
+        "fieldKey": "sheet:a:1",
+        "start": 1,
+        "end": 1,
+        "line": 1,
+        "column": 2
+      }
+    ]
+  },
+  {
+    "name": "fields are separate",
+    "query": "alpha\\nbeta",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "sheet:a:1",
+        "text": "alpha"
+      },
+      {
+        "key": "sheet:a:2",
+        "text": "beta"
+      }
+    ],
+    "expected": []
+  },
+  {
+    "name": "whole word preserves extended trailing comment and captures",
+    "query": "(?x)(a)\\1 # trailing comment",
+    "regexp": true,
+    "wholeWord": true,
+    "fields": [
+      {
+        "key": "module:m",
+        "text": "aa aab"
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "module:m",
+        "start": 0,
+        "end": 2,
+        "line": 1,
+        "column": 1
+      }
+    ]
+  },
+  {
+    "name": "empty source has a zero width line match",
+    "query": "^$",
+    "regexp": true,
+    "fields": [
+      {
+        "key": "sheet:empty:1",
+        "text": ""
+      }
+    ],
+    "expected": [
+      {
+        "fieldKey": "sheet:empty:1",
+        "start": 0,
+        "end": 0,
+        "line": 1,
+        "column": 1
+      }
+    ]
+  }
+]

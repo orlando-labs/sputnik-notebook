@@ -2,6 +2,7 @@ package environments
 
 from models import WebError, InvalidInput, NotFound
 from sources import command_id
+from permissions import permission_requests
 
 export Environments, web_grants
 
@@ -58,11 +59,65 @@ class Environments:
     selected = records.find |record|: record[:state] == "ready" and record[:directory] == value[:environment_directory]
     own = value[?:own_grants] or value[:grants]
     editable = own.filter: @grants.include?($it)
+    inherited = (value[?:inherited_grants] or []).filter: @grants.include?($it)
     {revision: head[:head], sheet_id: sheet, version: value[:version], runtime_epoch: value[:runtime_epoch],
       grants: editable, preserved_grants: value[:grants].count - editable.count,
+      inherited_grants: inherited,
       allowed_grants: @grants, environment_id: if selected then selected[:id] else null,
       custom_environment: value[:environment_directory] != "" and selected == null,
       can_manage: @catalog.role(current, project) == "owner"}
+
+  def book_settings(current, id):
+    project = @catalog.require_project(current, id, capability: :manage)
+    head = @notebooks.call("project.get", {project_id: project[:core_project_id]})
+    value = @notebooks.call("worker.book_settings", {project_id: project[:core_project_id]})
+    editable = value[:grants].filter: @grants.include?($it)
+    {revision: head[:head], sheet_id: "@book", version: value[:version], runtime_epoch: null,
+      grants: editable, inherited_grants: [], allowed_grants: @grants, preserved_grants: value[:grants].count - editable.count, can_manage: true}
+
+  def configure_book(current, id, params):
+    project = @catalog.require_project(current, id, capability: :manage)
+    grants = params[:grants]
+    raise InvalidInput("Select only worker grants allowed by the server operator.") unless Array === grants and grants.count <= @grants.count and grants.all? |value|: Str === value and @grants.include?(value)
+    raise InvalidInput("Invalid notebook permission target.") unless params[:sheet_id] == "@book" and params[:environment_id] == "keep" and params[:runtime_epoch] == null
+    head = @notebooks.call("project.get", {project_id: project[:core_project_id]})
+    raise WebError(409, "execution_revision_conflict", "The saved notebook changed. Reload permissions.") unless params[:revision] == head[:head]
+    previous = @notebooks.call("worker.book_settings", {project_id: project[:core_project_id]})
+    preserved = previous[:grants].filter: not @grants.include?($it)
+    @notebooks.call("worker.configure_book", {project_id: project[:core_project_id], command_id: command_id(params[:command_id]),
+      base_version: params[:base_version], grants: (preserved + grants).uniq.sorted}, execution: true)
+    {state: "reset"}
+
+  def permissions(current, id):
+    project = @catalog.require_project(current, id, capability: :manage)
+    core = project[:core_project_id]
+    head = @notebooks.call("project.get", {project_id: core})
+    source = @notebooks.call("revision.get", {project_id: core, revision: head[:head]})
+    inventory = @notebooks.call("dependency.status", {project_id: core})
+    document = Json.parse(head[:document])
+    requests = permission_requests(source[:files], inventory[?:permission_requests] or {}, document)[:workers]
+    package_grants = []
+    inventory[:packages].each |item|: package_grants += item[?:runtime_grants] or []
+    package_grants = package_grants.uniq.sorted
+    book = @notebooks.call("worker.book_settings", {project_id: core})
+    targets = []
+    missing = (requests[?"@book"] or []).filter: not book[:grants].include?($it)
+    permitted = missing.filter: @grants.include?($it)
+    targets.push!({id: "@book", title: "Entire notebook, including future sheets", required_grants: permitted, unavailable_grants: missing.count - permitted.count})
+    document[:sheets].each |sheet|:
+      settings = @notebooks.call("worker.settings", {project_id: core, sheet_id: sheet[:id]})
+      required = ((requests[?("sheet:" + sheet[:id])] or []) + package_grants).uniq.sorted
+      missing = required.filter: not settings[:grants].include?($it)
+      permitted = missing.filter: @grants.include?($it)
+      blocked = missing.count - permitted.count
+      targets.push!({id: sheet[:id], title: sheet[:title], required_grants: permitted, unavailable_grants: blocked})
+    required = (package_grants + (requests[?"@book"] or [])).uniq.sorted.filter: not book[:grants].include?($it)
+    allowed = required.filter: @grants.include?($it)
+    inherited = book[:grants].filter: @grants.include?($it)
+    unchecked = inventory[:packages].filter |item|: item[?:runtime_grants] == null
+    unchecked = unchecked.map: $it[?:display_name] or $it[:name]
+    {revision: head[:head], can_manage: true, targets: targets, new_sheet_grants: allowed, unavailable_grants: required.count - allowed.count,
+      inherited_grants: inherited, unchecked_packages: unchecked}
 
   def configure(current, id, params):
     project = @catalog.require_project(current, id, capability: :manage)
@@ -87,5 +142,5 @@ class Environments:
     result = null
     try: result = @notebooks.call("receipt.get", {project_id: project[:core_project_id], command_id: command_id(command)}, execution: true)[:response]
     rescue WebError |error|: raise error unless error.status == 404
-    kind = if result and result[?:state] == "reset" and result[?:sheet_id] then "worker" else if result and ["ready", "queued", "installing", "failed", "interrupted"].include?(result[?:state]) then "environment" else null
+    kind = if result and result[?:state] == "reset" and (result[?:sheet_id] or result[?:grants]) then "worker" else if result and ["ready", "queued", "installing", "failed", "interrupted"].include?(result[?:state]) then "environment" else null
     {command: {state: if kind then "accepted" else "unknown", kind: kind}}

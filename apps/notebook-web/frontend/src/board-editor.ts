@@ -17,6 +17,7 @@ export type GridPath = { component: string; panel: string }[]
 export interface BoardGrid { rows: BoardRow[]; components: BoardComponent[] }
 export const cloneBoard = <T>(value: T): T => parseDocumentJSON(documentJSON(value)) as T
 export const boardTools = [
+  { kind: 'image', title: 'Image', category: 'Display' }, { kind: 'image_carousel', title: 'Image Carousel', category: 'Display' },
   { kind: 'status', title: 'Status / Alert', category: 'Display' }, { kind: 'artifacts', title: 'Artifact Browser', category: 'Display' }, { kind: 'task_monitor', title: 'Task Monitor', category: 'Display' },
   { kind: 'action', title: 'Action Button', category: 'Controls' }, { kind: 'execution_controls', title: 'Execution Controls', category: 'Controls' }, { kind: 'periodic_work', title: 'Periodic Work', category: 'Services' },
   { kind: 'file_input', title: 'File Input', category: 'Controls' }, { kind: 'audio_input', title: 'Audio Input', category: 'Controls' },
@@ -24,7 +25,7 @@ export const boardTools = [
   { kind: 'run_history', title: 'Run History', category: 'Display' }, { kind: 'experiment_compare', title: 'Experiment Compare', category: 'Display' },
   { kind: 'audio_annotator', title: 'Audio Annotator', category: 'Display' },
   { kind: 'input', title: 'Input', category: 'Controls' }, { kind: 'parameter_form', title: 'Parameter Form', category: 'Controls' }, { kind: 'range_input', title: 'Range Input', category: 'Controls' },
-  { kind: 'metric', title: 'Metric', category: 'Display' }, { kind: 'table', title: 'Table', category: 'Display' }, { kind: 'live_chart', title: 'Live Chart', category: 'Display' }, { kind: 'image', title: 'Image', category: 'Display' }, { kind: 'image_carousel', title: 'Image Carousel', category: 'Display' }, { kind: 'audio', title: 'Audio', category: 'Display' },
+  { kind: 'metric', title: 'Metric', category: 'Display' }, { kind: 'table', title: 'Table', category: 'Display' }, { kind: 'live_chart', title: 'Live Chart', category: 'Display' }, { kind: 'audio', title: 'Audio', category: 'Display' },
   { kind: 'result', title: 'Result', category: 'Display' }, { kind: 'progress', title: 'Progress', category: 'Display' }, { kind: 'stopwatch', title: 'Stopwatch', category: 'Display' }, { kind: 'plot', title: 'Plot', category: 'Display' }, { kind: 'log', title: 'Log', category: 'Display' }, { kind: 'rich_text', title: 'Text', category: 'Display' },
   { kind: 'text', title: 'Published Text', category: 'Display' },
   { kind: 'run', title: 'Run Cell', category: 'Controls' }, { kind: 'group', title: 'Group', category: 'Layout' }, { kind: 'tabs', title: 'Tabs', category: 'Layout' }, { kind: 'split', title: 'Split View', category: 'Layout' },

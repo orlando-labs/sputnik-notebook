@@ -4,6 +4,7 @@ import ImageIO
 /// Bytes and captions are runtime output, not persisted project content.
 struct NotebookFigurePanel: Codable {
     var id: String? = nil
+    var shadow: Bool = false
     var plot_scene: String? = nil {
         didSet { scene = NotebookPlotScene.decode(plot_scene, width: width, height: height) }
     }
@@ -14,9 +15,10 @@ struct NotebookFigurePanel: Codable {
     let data: Data
     private(set) var scene: NotebookPlotScene? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, plot_scene, mime, caption, width, height, data }
-    init(plot_scene: String? = nil, mime: String, caption: String, width: Int, height: Int, data: Data, id: String? = nil) {
+    private enum CodingKeys: String, CodingKey { case id, plot_scene, mime, caption, width, height, data, shadow }
+    init(plot_scene: String? = nil, mime: String, caption: String, width: Int, height: Int, data: Data, id: String? = nil, shadow: Bool = false) {
         self.id = id
+        self.shadow = shadow
         self.plot_scene = plot_scene; self.mime = mime; self.caption = caption
         self.width = width; self.height = height; self.data = data
         scene = NotebookPlotScene.decode(plot_scene, width: width, height: height)
@@ -26,7 +28,8 @@ struct NotebookFigurePanel: Codable {
         self.init(plot_scene: try c.decodeIfPresent(String.self, forKey: .plot_scene),
                   mime: try c.decode(String.self, forKey: .mime), caption: try c.decode(String.self, forKey: .caption),
                   width: try c.decode(Int.self, forKey: .width), height: try c.decode(Int.self, forKey: .height),
-                  data: try c.decode(Data.self, forKey: .data), id: try c.decodeIfPresent(String.self, forKey: .id))
+                  data: try c.decode(Data.self, forKey: .data), id: try c.decodeIfPresent(String.self, forKey: .id),
+                  shadow: try c.decodeIfPresent(Bool.self, forKey: .shadow) ?? false)
     }
 
     func image(maxPixelSize: Int = 1200) -> NSImage? {
@@ -50,6 +53,15 @@ struct NotebookFigurePanel: Codable {
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    func png(viewport: PlotViewport? = nil) -> Data? {
+        if let scene {
+            return scene.png(view: viewport ?? scene.initialViewport, width: width, height: height)
+        }
+        if mime == "image/png" { return data }
+        guard mime == "image/jpeg" else { return nil }
+        return NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
     }
 
     static func label(_ index: Int) -> String {
@@ -84,6 +96,6 @@ struct NotebookFigurePanel: Codable {
 extension NotebookFigurePanel: Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.id == b.id && a.mime == b.mime && a.caption == b.caption && a.width == b.width && a.height == b.height &&
-            a.data == b.data && a.plot_scene == b.plot_scene
+            a.data == b.data && a.plot_scene == b.plot_scene && a.shadow == b.shadow
     }
 }

@@ -3,6 +3,7 @@ package notebook.core
 import sqlite3
 from notebook.core.common import APIError, fail, identifier, decode, digest, canonical, terminal?, project_files
 from notebook.core.host import Worker, pid, environment as inspect_environment, environment_log, book_base64?
+from notebook.core.host import search_match, cancel_search
 
 from notebook.core.environments import Environments
 from notebook.core.dependencies import Dependencies, installed_packages, notebook_packages
@@ -36,6 +37,7 @@ class Runtime:
   attr storage_error
   attr export_revision
   attr exports
+  attr execution_baseline
   attr imports
   attr cells
   attr transfer_wave
@@ -147,14 +149,14 @@ class Runtime:
         receive_result()
       @request = @worker.send(14, [run[:execution_document], "0", revision[:directory]])
       @worker.stop!(@request, true) if @forced
-      receive_result()
+      @execution_baseline = decode(receive_result()[2])[:cells]
       if transfers:
         fields = []
         transfers.each |entry|:
           fields.push!(entry[0])
           fields.push!(entry[1])
         @request = @worker.send(22, fields)
-        receive_result()
+        @execution_baseline = decode(receive_result()[2])[:cells]
         accept_imports(transfers)
       if @stopped:
         terminate() if @forced
@@ -536,6 +538,7 @@ class Core:
     try:
       validated = write_bundle(staged, document, files)
       parsed = validated[:document]
+      fail(400, "retain_cell_results must be a boolean") if parsed.has_key?(:retain_cell_results) and not (Bool === parsed[:retain_cell_results])
       temporary_bundle(parsed, files) if @policies.temporary?(id)
       hashes = validated[:hashes]
       current = ids(parsed)
@@ -565,10 +568,13 @@ class Core:
         sql("INSERT OR IGNORE INTO revisions VALUES(?,?,?,?,?)", [revision_id, id, directory, document, environment])
         @storage.revision(revision_id, directory)
         sql("INSERT OR REPLACE INTO projects VALUES(?,?,'active')", [id, revision_id])
+        @storage.clear_artifacts(id) if parsed[?:retain_cell_results] == false
         remember(id, command, response)
         event(id, {type: "revision", revision: revision_id})
         ids(previous).each |deleted|:
           sql("INSERT OR IGNORE INTO tombstones VALUES(?,?,?)", [id, deleted[0], deleted[1]]) unless current.include?(deleted)
+          if not current.include?(deleted) and deleted[0] == "cell":
+            sql("DELETE FROM cell_artifact_heads WHERE project=? AND cell=?", [id, deleted[1]])
         @runtimes.values.filter |runtime|: runtime.project == id .each |runtime|:
           sheet = (parsed[?:sheets] or []).find: $it[:id] == runtime.controller
           origin = if runtime.active then run(runtime.active) else null
@@ -990,7 +996,8 @@ class Core:
       artifact = @root + "/runs/" + record[:id] + ".bin"
       @storage.output(record[:id], Json.generate(summary), binary)
       fs.atomic_write_bytes(artifact, binary)
-      finish(runtime, state, summary: summary, presentation: artifact, binary_bytes: binary.count)
+      finish(runtime, state, summary: summary, presentation: artifact, binary_bytes: binary.count,
+        artifacts: if runtime.controller == runtime.sheet then {enabled: document[?:retain_cell_results] != false, cells: summary[:cells], previous: runtime.execution_baseline} else null)
       runtime.publish_exports(record[:revision], exports, summary[:cells]) if runtime.controller == runtime.sheet
       true
 
@@ -1000,7 +1007,7 @@ class Core:
       wave[:failed] = true if wave and wave[:id] == runtime.transfer_wave
       finish(runtime, state, error: error)
 
-  def finish(runtime, state, error: "", summary: null, presentation: null, binary_bytes: null):
+  def finish(runtime, state, error: "", summary: null, presentation: null, binary_bytes: null, artifacts: null):
     @db.transaction(mode: :immediate):
       lifecycle = if runtime.dead then (if runtime.forced then "terminated" else "interrupted") else (if runtime.retiring or runtime.forced then "terminating" else "idle")
       sql("UPDATE runtime_records SET state=? WHERE id=?", [lifecycle, runtime.id])
@@ -1008,6 +1015,8 @@ class Core:
         id = runtime.active
         sql("UPDATE runs SET state=?,error=?,result_json=?,presentation=? WHERE id=?", [state, error, (if summary then Json.generate(summary) else null), presentation, id])
         @storage.published(id, binary_bytes) if binary_bytes != null
+        if artifacts:
+          if artifacts[:enabled]: @storage.retain_artifacts(runtime.project, runtime.sheet, id, artifacts[:cells], artifacts[:previous])
         @storage.terminal(id)
         @policies.finished(id)
         event(runtime.project, {type: "run", run_id: id, state: state})
@@ -1082,6 +1091,13 @@ class Core:
   def book_worker_grants(id):
     record = row("SELECT grants FROM worker_settings WHERE project=? AND sheet='@book'", [id])
     if record then decode(record[:grants]) else []
+
+  def permission_requests(id):
+    workers = {}
+    rows("SELECT sheet,grants FROM worker_settings WHERE project=?", [id]).each |record|:
+      worker = if record[:sheet] == "@book" then "@book" else "sheet:" + record[:sheet]
+      workers[worker] = decode(record[:grants])
+    {version: 1, workers: workers}
 
   def book_worker_settings(id):
     grants = book_worker_grants(id)
@@ -1205,6 +1221,17 @@ class Core:
     response
 
   def handle(method, params):
+    if method == "document.search":
+      id = identifier(params[?:project_id])
+      @mutex.synchronize: project(id)
+      fail(400, "invalid search request") unless Map === params[?:request]
+      key = id + ":" + identifier(params[:request][?:requestId] or SecureRandom.hex(16))
+      # Stateless bounded CPU work is outside the project/execution mutex.
+      return decode(search_match(Json.generate(params[:request]), key))
+    if method == "document.search.cancel":
+      id = identifier(params[?:project_id])
+      @mutex.synchronize: project(id)
+      return {cancelled: cancel_search(id + ":" + identifier(params[?:request_id]))}
     return module_diagnostics(params) if method == "module.diagnostics"
     return cell_exports(params) if method == "cell.exports"
     if method == "dependency.catalog":
@@ -1336,7 +1363,7 @@ class Core:
         fail(403, "temporary sessions cannot change notebook grants") if @policies.temporary?(params[:project_id])
         return configure_book_worker(params)
       when "project.delete": return delete_project(params)
-      when "health": return {protocol: 1, agent_pid: pid(), implementation: "sputnik", allow_book_policy_overrides: @policies.allow_book_policy_overrides, capabilities: ["sheet_run", "bundled_modules", "project_revisions", "reattach", "stop", "force_stop", "gui_reconnect", "live_presentation", "revision_document", "compact_registry", "worker_grants", "book_worker_grants", "worker_environment", "managed_environments", "orphan_gc", "dependency_management", "package_catalog", "cell_inputs", "run_document", "project_inputs", "idle_watch", "board_actions", "server_periodic", "bounded_registry", "run_history", "storage_retention", "hierarchical_policy", "temporary_sessions", "execution_budgets", "desktop_policy", "targeted_restart", "desktop_history"]}
+      when "health": return {protocol: 1, agent_pid: pid(), implementation: "sputnik", allow_book_policy_overrides: @policies.allow_book_policy_overrides, capabilities: ["sheet_run", "bundled_modules", "project_revisions", "reattach", "stop", "force_stop", "gui_reconnect", "live_presentation", "revision_document", "compact_registry", "worker_grants", "book_worker_grants", "worker_environment", "managed_environments", "orphan_gc", "dependency_management", "package_catalog", "cell_inputs", "run_document", "project_inputs", "idle_watch", "board_actions", "server_periodic", "bounded_registry", "run_history", "storage_retention", "hierarchical_policy", "temporary_sessions", "execution_budgets", "desktop_policy", "targeted_restart", "desktop_history", "saved_cell_artifacts"]}
       when "project.list":
         projects = @db.query("SELECT p.*,r.document FROM projects p JOIN revisions r ON r.id=p.head ORDER BY p.id")
         projects.each |project|:
@@ -1362,7 +1389,7 @@ class Core:
         environments = @environments.list(id)
         ready = environments.reversed.find: $it[:state] == "ready"
         revision_home = revision(current[:head])[:directory] + "/packages"
-        return {packages: notebook_packages(package_directory(id), revision_home), package_scopes: ["shared", "local"], jobs: @dependencies.list(id), environments: environments, ready: if ready then @environments.details(ready) else null}
+        return {packages: notebook_packages(package_directory(id), revision_home), permission_requests: permission_requests(id), package_scopes: ["shared", "local"], jobs: @dependencies.list(id), environments: environments, ready: if ready then @environments.details(ready) else null}
       when "dependency.get": return @dependencies.get(id, identifier(params[?:operation_id]))
       when "environment.get":
         found = @environments.record(id, identifier(params[?:environment_id]))
@@ -1403,6 +1430,12 @@ class Core:
         {command_id: command, response: decode(record[:response])}
       when ("run.list" | "run.registry"):
         registry(id, current, params, history: method == "run.list")
+      when "run.artifacts":
+        owner = identifier(params[?:sheet_id])
+        if decode(revision(current[:head])[:document])[?:retain_cell_results] == false:
+          @storage.clear_artifacts(id)
+          return {artifacts: []}
+        {artifacts: saved_artifacts(id, owner)}
       when "events":
         after = params[?:after] or 0
         fail(400, "invalid event cursor") unless Int === after and after >= 0
@@ -1449,6 +1482,10 @@ class Core:
       remember(id, command, result)
     result
 
+  def saved_artifacts(id, owner = null):
+    return [] if decode(revision(project(id)[:head])[:document])[?:retain_cell_results] == false
+    rows("SELECT h.owner,h.cell,h.run,r.revision,s.seq FROM cell_artifact_heads h JOIN runs r ON r.id=h.run JOIN run_storage s ON s.run=r.id WHERE h.project=? AND r.presentation IS NOT NULL" + (if owner then " AND h.owner=?" else "") + " ORDER BY s.seq DESC,h.cell LIMIT 4096", if owner then [id, owner] else [id])
+
   def registry(id, current, params, history: false):
     next_cursor = null
     selected = []
@@ -1491,6 +1528,7 @@ class Core:
     resets = rows("SELECT epoch FROM runtime_resets WHERE project=? UNION SELECT epoch FROM dependency_resets WHERE project=?", [id, id]).filter: epochs.include?($it[:epoch])
     reset_epochs = resets.map: $it[:epoch]
     response = {services: @services.snapshot(id), runs: runs, runtimes: records, reset_epochs: reset_epochs, dependency_busy: @dependencies.busy?(id), cell_inputs: cell_inputs(id), event_seq: @db.scalar("SELECT COALESCE(MAX(seq),0) FROM events"), project: current, next: next_cursor}
+    response[:saved_artifacts] = saved_artifacts(id) unless history
     fail(413, "Registry exceeds 16 MiB; reduce project inputs or service definitions") if Json.generate(response).bytes.count > 16777216
     response
 

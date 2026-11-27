@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue'
 import { api, apiBlob, APIError, type Project } from './api'
 import { newCell, newId, parseNotebook, plainCell, type NotebookCell, type NotebookDocument, type NotebookResponse, type NotebookSheetImport } from './notebook'
 import NotebookIcon from './NotebookIcon.vue'
+import NotebookSidebarList from './NotebookSidebarList.vue'
 import NotebookFileEditor from './NotebookFileEditor.vue'
 import NotebookFileExplorer from './NotebookFileExplorer.vue'
 import NotebookHistory from './NotebookHistory.vue'
 import NotebookRuns from './NotebookRuns.vue'
 import NotebookDependencies from './NotebookDependencies.vue'
 import NotebookEnvironments from './NotebookEnvironments.vue'
+import NotebookPermissions from './NotebookPermissions.vue'
+import NotebookNewSheet from './NotebookNewSheet.vue'
+import { applyPermissionGrants, permissionOverview, type SheetGrants } from './permissions'
 import { useSources, archiveName, attachment, markdownDocument, moduleIDFromName, modulePathForID, type FileEdit } from './sources'
+import NotebookModuleTree from './NotebookModuleTree.vue'
 import { documentJSON } from './document-json'
 import { download } from './rich'
 import NotebookCellOutput from './NotebookCellOutput.vue'
@@ -35,9 +40,15 @@ import { secondsLabel } from './resource-policy'
 import NotebookPreview from './NotebookPreview.vue'
 import NotebookCodeEditor from './NotebookCodeEditor.vue'
 import NotebookCellExports from './NotebookCellExports.vue'
-import { duplicateSheet, moveSheet, deleteSheet } from './editor-operations'
+import { duplicateSheet, moveSheet, deleteSheet, reorderSidebarItem } from './editor-operations'
 import { localDrafts, writeDraft, removeDraft, type DraftRecord, type SaveCommand } from './draft-journal'
 import NotebookSaveConflict from './NotebookSaveConflict.vue'
+import NotebookSearchPanel from './NotebookSearchPanel.vue'
+import { collectSearchFields, validSearchTarget, searchNavigationKey, type SearchMatch, type SearchField, type SearchNavigation, type SearchPage, type SearchReplacement } from './search'
+import { prepareSearchReplacement } from './search-replacement'
+import type { CellPresentation } from './execution'
+import { outputNavigationKey, outputSource, outputSourceNavigation, type OutputSource } from './output-source'
+import { bookmarkAt, bookmarkRange, bookmarkTargetKey, notebookBookmarksKey, parseBookmarks, rebaseBookmark, resolveBookmark, type BookmarkTarget, type CodeBookmark } from './bookmarks'
 
 const props = defineProps<{ project: Project; accountId: string; guest?: { leasePath: string; leaseSeconds: number } }>()
 const emit = defineEmits<{ dirty: [value: boolean]; resumeImport: [command: string]; expired: [message: string] }>()
@@ -65,6 +76,10 @@ let journalReady = false, journalTimer: ReturnType<typeof setTimeout> | undefine
 let recoveredFrom: DraftRecord | null = null
 const conflictReview = ref<InstanceType<typeof NotebookSaveConflict>>()
 const sheetDialog = ref<HTMLDialogElement>(), replacementSheet = ref(''), sheetError = ref('')
+const newSheetDialog = ref<InstanceType<typeof NotebookNewSheet>>()
+const permissions = ref<InstanceType<typeof NotebookPermissions>>()
+const newSheetGrants = ref<SheetGrants>({})
+let permissionsChecked = false
 const importsDialog = ref<HTMLDialogElement>()
 const exportsEditor = ref<InstanceType<typeof NotebookCellExports>>()
 const importDraft = ref<NotebookSheetImport[]>([])
@@ -111,15 +126,17 @@ const fileDialogTitle = computed(() => ({ module: 'New module', document: 'New M
 const transferBusy = ref(false)
 const currentModule = computed(() => document.value?.modules?.find(module => module.path === sources.selected))
 const markdownFiles = computed(() => sources.files.filter(file => file.kind !== 'module' && markdownDocument(file.path)))
-const otherFiles = computed(() => sources.files.filter(file => file.kind === 'module' || !markdownDocument(file.path)))
+const moduleFiles = computed(() => sources.files.filter(file => file.kind === 'module'))
+const otherFiles = computed(() => sources.files.filter(file => file.kind !== 'module' && !markdownDocument(file.path)))
 const currentAttachment = computed(() => sources.files.some(file => file.path === sources.selected && attachment(file)))
 const relocatedModulePath = computed(() => {
   const id = moduleIDFromName(relocatedModule.value)
-  if (currentModule.value && id) return modulePathForID(relocatedPath.value.trim(), id)
+  if (currentModule.value && id) return modulePathForID(relocatedPath.value.trim(), id, currentModule.value.id)
   return ''
 })
 const endpoint = () => `/api/projects/${encodeURIComponent(props.project.id)}/notebook`
-const dirty = computed(() => document.value !== null && (documentJSON(document.value) !== saved.value || sources.dirty))
+const documentDirty = computed(() => document.value !== null && (documentJSON(document.value) !== saved.value || sources.dirty))
+const dirty = computed(() => documentDirty.value || Object.keys(newSheetGrants.value).length > 0)
 const parameterMutating = ref(false), mediaMutating = ref(false)
 const mediaDrafts = ref<Record<string, boolean>>({})
 const busy = computed(() => loading.value || saving.value || relocating.value || recovering.value || mediaMutating.value || addingFile.value)
@@ -143,6 +160,159 @@ const inputs = reactive(useInputRuntime(props.accountId, () => props.project, do
 const media = reactive(useMediaInputs(props.accountId, props.project.id, () => revision.value, () => inputState()?.version || '', async () => { accept(await api<NotebookResponse>(endpoint())); await inputs.refresh(); await execution.refresh(); await checkpoint() }, !!props.guest))
 const designer = ref<InstanceType<typeof NotebookInputDesigner>>()
 const boardDesigner = ref<InstanceType<typeof NotebookBoardDesigner>>()
+const searchOpen = ref(false), searchToken = ref(0), searchInitialScope = ref('notebook'), searchInitialReplace = ref(false)
+const searchPanel = ref<InstanceType<typeof NotebookSearchPanel>>()
+const searchPage = ref<SearchPage>({ kind: 'sheet', ownerId: '' })
+const searchNavigation = ref<SearchNavigation>()
+provide(searchNavigationKey, searchNavigation)
+const bookmarkStorageKey = `sputnik:code-bookmarks:v1:${encodeURIComponent(props.accountId)}:${encodeURIComponent(props.project.id)}`
+const bookmarks = computed<CodeBookmark[]>({ get: () => document.value?.bookmarks || [], set: entries => { if (document.value) document.value.bookmarks = entries } })
+const bookmarksOpen = ref(false), bookmarkStatus = ref('')
+let legacyBookmarks: CodeBookmark[] = [], legacyBookmarksMigrated = false
+try { legacyBookmarks = parseBookmarks(localStorage.getItem(bookmarkStorageKey)) } catch { /* Portable bookmarks do not depend on browser storage. */ }
+const bookmarkSources = new Map<string, string>()
+let activeBookmark = ''
+const canEditBookmarks = () => props.project.permissions.write && !busy.value && !conflict.value && !pending.value && !boardDesigner.value?.isOpen()
+function toggleBookmark(target: BookmarkTarget, source: string, line: number) {
+  if (!canEditBookmarks()) return
+  const key = bookmarkTargetKey(target)
+  const existing = bookmarks.value.find(item => bookmarkTargetKey(item) === key && resolveBookmark(item, source) === line)
+  if (existing) { bookmarks.value = bookmarks.value.filter(item => item.id !== existing.id); return }
+  if (bookmarks.value.length >= 2000) { bookmarkStatus.value = 'Remove a bookmark before adding more (limit: 2000).'; return }
+  const bookmark = bookmarkAt(target, source, line, newId('bookmark'))
+  activeBookmark = bookmark.id; bookmarks.value = [...bookmarks.value, bookmark]
+}
+provide(notebookBookmarksKey, { entries: bookmarks, canEdit: canEditBookmarks, toggle: toggleBookmark, lines: target => bookmarks.value.filter(item => bookmarkTargetKey(item) === bookmarkTargetKey(target)).map(item => item.line) })
+function removeBookmark(id: string) { if (canEditBookmarks()) bookmarks.value = bookmarks.value.filter(item => item.id !== id) }
+function bookmarkLocation(item: CodeBookmark) {
+  if (item.kind === 'module') return document.value?.modules?.find(module => module.id === item.ownerId)
+  const owner = document.value?.sheets.find(sheet => sheet.id === item.ownerId)
+  return owner?.cells.some(cell => cell.id === item.cellId && cell.kind === 'code') ? owner : undefined
+}
+function bookmarkLabel(item: CodeBookmark) {
+  const location = bookmarkLocation(item)
+  return `${location && 'title' in location ? location.title : item.ownerId}${item.kind === 'sheet' ? ' · Cell ' + item.cellId : ''} · Line ${item.line + 1}${location ? '' : ' · Unavailable'}`
+}
+async function revealBookmark(item: CodeBookmark) {
+  if (!bookmarkLocation(item) || boardDesigner.value?.isOpen()) return
+  const generation = ++searchRevealGeneration
+  let source: string | undefined
+  if (item.kind === 'module') {
+    const module = document.value?.modules?.find(module => module.id === item.ownerId)
+    if (!module) return
+    await sources.open(module.path)
+    if (generation !== searchRevealGeneration || sources.selected !== module.path) return
+    source = sources.view?.text ?? undefined
+  } else source = document.value?.sheets.find(sheet => sheet.id === item.ownerId)?.cells.find(cell => cell.id === item.cellId)?.source
+  if (source === undefined) { bookmarkStatus.value = 'The bookmarked source could not be opened.'; return }
+  const range = bookmarkRange(item, source)
+  if (item.kind === 'sheet') {
+    activeSheet.value = item.ownerId; sources.selected = ''; selectedCell.value = item.cellId || ''
+    collapsedCells.value.delete(item.ownerId + ':' + item.cellId)
+  }
+  activeBoardID.value = ''; activeBookmark = item.id
+  searchNavigation.value = { id: (searchNavigation.value?.id || 0) + 1, origin: { documentId: props.project.id, kind: item.kind, ownerId: item.ownerId, cellId: item.cellId, title: item.ownerId, panelPath: [], field: 'code', modulePath: item.kind === 'module' ? sources.selected : undefined }, representation: 'source', text: source, range }
+  await nextTick(); await nextTick()
+  if (generation === searchRevealGeneration) window.document.getElementById(item.kind === 'module' ? 'project-file-source' : 'cell-source-' + item.cellId)?.scrollIntoView({ block: 'center' })
+}
+function advanceBookmark(direction: number) {
+  const available = bookmarks.value.filter(item => bookmarkLocation(item))
+  if (!available.length) return
+  const current = available.findIndex(item => item.id === activeBookmark)
+  void revealBookmark(available[current < 0 ? direction < 0 ? available.length - 1 : 0 : (current + direction + available.length) % available.length]!)
+}
+provide(outputNavigationKey, {
+  source: event => outputSource(event, document.value, activeSheet.value),
+  reveal: target => { void revealOutput(target) },
+})
+async function revealOutput(target: OutputSource) {
+  if (!document.value) return
+  const generation = ++searchRevealGeneration
+  let text: string | undefined
+  if (target.kind === 'module') {
+    if (!document.value.modules?.some(module => module.id === target.moduleId && module.path === target.path)) return
+    activeBoardID.value = ''
+    await sources.open(target.path)
+    if (generation !== searchRevealGeneration || sources.selected !== target.path) return
+    text = sources.view?.text ?? undefined
+  } else {
+    text = document.value.sheets.find(sheet => sheet.id === target.sheetId)?.cells.find(cell => cell.id === target.cellId)?.source
+    if (text === undefined) return
+    activeSheet.value = target.sheetId; activeBoardID.value = ''; sources.selected = ''; selectedCell.value = target.cellId
+    collapsedCells.value.delete(target.sheetId + ':' + target.cellId)
+  }
+  if (text === undefined) return
+  searchNavigation.value = outputSourceNavigation(target, props.project.id, text, (searchNavigation.value?.id || 0) + 1)
+  await nextTick(); await nextTick()
+  if (generation !== searchRevealGeneration) return
+  window.document.getElementById(target.kind === 'module' ? 'project-file-source' : 'cell-source-' + target.cellId)?.scrollIntoView({ block: 'center' })
+}
+const searchBoardDraft = ref<NotebookBoard | null>(null)
+const searchSnapshots = ref<Record<string, Record<string, CellPresentation>>>({})
+let searchRevealGeneration = 0
+const searchDocument = computed(() => {
+  if (!document.value || !searchBoardDraft.value) return document.value
+  const boards = (document.value.boards || []).filter(board => board.id !== searchBoardDraft.value!.id)
+  return { ...document.value, boards: [...boards, searchBoardDraft.value] }
+})
+const searchInputSnapshot = ref<ReturnType<typeof inputState>>()
+const searchCorpus = computed(() => searchDocument.value ? collectSearchFields(searchDocument.value, props.project.id, searchSnapshots.value, searchInputSnapshot.value) : { fields: [], notices: [] })
+function refreshSearchValues() { if (sheet.value) searchSnapshots.value = { [sheet.value.id]: { ...boardContext.value.presentations } }; searchInputSnapshot.value = inputState() }
+function startSearch(notebook: boolean, replacing = false) {
+  if (boardDesigner.value?.isOpen()) return
+  const board = searchBoardDraft.value || activeBoard.value
+  searchPage.value = board ? { kind: 'board', ownerId: board.id } : currentModule.value ? { kind: 'module', ownerId: currentModule.value.id } : { kind: 'sheet', ownerId: activeSheet.value, cellId: selectedCell.value }
+  searchInitialScope.value = notebook ? 'notebook' : 'page'; searchInitialReplace.value = replacing; searchOpen.value = true; searchToken.value++
+  refreshSearchValues()
+}
+const canReplaceSearch = computed(() => props.project.permissions.write && !busy.value && !conflict.value && !pending.value && !searchBoardDraft.value)
+async function replaceSearch(entries: SearchReplacement[]) {
+  if (!document.value || !canReplaceSearch.value || boardDesigner.value?.isOpen()) throw new Error('The notebook is not editable right now.')
+  const original = document.value, version = revision.value, before = documentJSON(original), fileChanges = documentJSON(sources.changes)
+  const moduleSources: Record<string, string> = Object.create(null)
+  for (const { field } of entries) {
+    if (field.origin.documentId !== props.project.id) throw new Error('The project changed. Refresh search.')
+    if (field.origin.kind === 'module' && field.origin.modulePath && moduleSources[field.origin.modulePath] === undefined)
+      moduleSources[field.origin.modulePath] = await sources.replacementText(field.origin.modulePath)
+  }
+  if (!canReplaceSearch.value || boardDesigner.value?.isOpen() || document.value !== original || revision.value !== version || documentJSON(document.value) !== before || documentJSON(sources.changes) !== fileChanges)
+    throw new Error('The notebook changed while preparing replacement. Refresh search and try again.')
+  const prepared = prepareSearchReplacement(original, entries, searchCorpus.value.fields, moduleSources)
+  sources.stageReplacementTexts(prepared.modules)
+  document.value = prepared.document
+}
+async function revealSearch(match: SearchMatch, field: SearchField, focus = true) {
+  const generation = ++searchRevealGeneration
+  if (field.origin.documentId !== props.project.id) return
+  if (searchBoardDraft.value && (field.origin.kind !== 'board' || field.origin.ownerId !== searchBoardDraft.value.id)) { searchPanel.value?.fail('Finish or cancel Board Designer before opening another page.'); return }
+  let current = searchCorpus.value.fields.find(item => item.key === field.key)
+  if (field.origin.kind === 'module') {
+    const module = document.value?.modules?.find(module => module.id === field.origin.ownerId && module.path === field.origin.modulePath)
+    if (!module) { searchPanel.value?.fail('Module changed. Refresh search.'); return }
+    await sources.open(module.path)
+    if (generation !== searchRevealGeneration) return
+    const unchangedLargeSource = sources.view?.text === null && sources.view.revision === revision.value && field.contentVersion && sources.files.find(file => file.path === module.path)?.digest === field.contentVersion
+    if (sources.view?.text !== field.text && !unchangedLargeSource) { searchPanel.value?.fail('Match changed. Refresh search.'); return }
+    current = field
+  }
+  if (!validSearchTarget(field, current, match)) { searchPanel.value?.fail('Match changed. Refresh search.'); return }
+  searchNavigation.value = { id: (searchNavigation.value?.id || 0) + 1, origin: field.origin, representation: field.representation, text: field.text, range: match.rangeUtf16, focus }
+  if (searchBoardDraft.value) { boardDesigner.value?.reveal(field.origin); return }
+  if (field.origin.kind === 'sheet') {
+    activeSheet.value = field.origin.ownerId; activeBoardID.value = ''; sources.selected = ''; selectedCell.value = field.origin.cellId || ''
+    collapsedCells.value.delete(activeSheet.value + ':' + selectedCell.value)
+  } else if (field.origin.kind === 'board') {
+    const board = document.value?.boards?.find(board => board.id === field.origin.ownerId)
+    if (!board) return
+    sources.selected = ''; activeBoardID.value = board.id; activeSheet.value = board.sheet
+  } else activeBoardID.value = ''
+  await nextTick(); await nextTick()
+  if (generation !== searchRevealGeneration) return
+  if (field.origin.kind === 'board' && field.origin.componentId) {
+    const target = [...window.document.querySelectorAll<HTMLElement>('[data-board-component]')].find(node => node.dataset.boardComponent === field.origin.componentId)
+    target?.scrollIntoView({ block: 'center' }); if (focus) target?.focus({ preventScroll: true })
+  } else if (field.origin.kind === 'sheet') window.document.getElementById('cell-source-' + field.origin.cellId)?.closest('article')?.scrollIntoView({ block: 'center' })
+}
 const boardDesignDirty = ref(false)
 const inputEpoch = ref(0), parameterPage = ref(0)
 const parameterFields = computed(() => (document.value?.inputs || []).slice(parameterPage.value * 128, (parameterPage.value + 1) * 128).map(input => ({ input: input.id })))
@@ -164,6 +334,10 @@ function selectBoard(id: string) {
   const board = document.value?.boards?.find(item => item.id === id)
   if (!board || !discardParameterDrafts()) return
   sources.selected = ''; activeBoardID.value = id; activeSheet.value = board.sheet
+}
+const canReorderSidebar = computed(() => props.project.permissions.write && !busy.value && !conflict.value)
+function reorderSidebar(kind: 'sheet' | 'board', id: string, target: string) {
+  if (document.value && canReorderSidebar.value) reorderSidebarItem(document.value, kind, id, target)
 }
 function designBoard(board?: NotebookBoard, duplicate = false) {
   if (!document.value || busy.value || conflict.value || !props.project.permissions.write || !execution.canExecute || !discardParameterDrafts()) return
@@ -210,6 +384,7 @@ const validImports = computed(() => importDraft.value.every(link =>
   document.value?.sheets.some(item => item.id === link.sheet && item.cells.some(cell => cell.id === link.cell && cell.kind === 'code'))) &&
   new Set(importDraft.value.map(link => link.name)).size === importDraft.value.length)
 const boardContext = computed<BoardContext>(() => ({
+  searchNavigation: searchNavigation.value,
   projectId: props.project.id, savedRevision: revision.value,
   observation: { result: execution.displayedResult, stale: dirty.value || execution.outdated || execution.runtime?.needs_restart === true || execution.displayedResult?.environment_stale === true || !!execution.registry?.reset_epochs.includes(execution.displayedRun?.runtime_epoch || '') || !!execution.displayedRun && (execution.displayedRun.revision !== revision.value || execution.displayedRun.id !== execution.runs.filter(run => sheetRun(run) && run.sheet_id === activeSheet.value).at(-1)?.id), connected: execution.connected, status: execution.status, needsRestart: execution.runtime?.needs_restart === true, state: execution.runtime?.state, epoch: execution.runtime?.runtime_epoch, resources: execution.registry?.resources },
   onOpenSource: (cell, module) => {
@@ -265,9 +440,21 @@ function accept(result: NotebookResponse) {
     return
   }
   const parsed = parseNotebook(result.notebook)
-  document.value = parsed
-  revision.value = result.notebook.revision
+  bookmarkSources.clear()
   saved.value = documentJSON(parsed)
+  document.value = parsed
+  newSheetGrants.value = {}
+  revision.value = result.notebook.revision
+  if (legacyBookmarks.length && props.project.permissions.write) {
+    const merged = [...bookmarks.value]
+    for (const item of legacyBookmarks) {
+      if (merged.some(existing => existing.id === item.id || (bookmarkTargetKey(existing) === bookmarkTargetKey(item) && existing.line === item.line))) continue
+      const cell = item.kind === 'sheet' ? parsed.sheets.find(sheet => sheet.id === item.ownerId)?.cells.find(cell => cell.id === item.cellId) : undefined
+      if (merged.length < 2000) merged.push(cell ? rebaseBookmark(item, undefined, cell.source) : item)
+    }
+    bookmarks.value = merged
+    legacyBookmarksMigrated = legacyBookmarks.every(item => merged.some(existing => existing.id === item.id || (bookmarkTargetKey(existing) === bookmarkTargetKey(item) && existing.line === item.line)))
+  }
   const board = parsed.boards?.find(item => item.id === activeBoardID.value)
   if (!board) activeBoardID.value = ''
   activeSheet.value = board?.sheet || (parsed.sheets.some(value => value.id === parsed.active_sheet) ? parsed.active_sheet! : parsed.sheets[0]!.id)
@@ -281,6 +468,7 @@ function checkpoint() {
     base_document: saved.value, document: documentJSON(document.value), changes: JSON.parse(JSON.stringify(sources.changes)),
     pending: pending.value ? JSON.parse(JSON.stringify(pending.value)) : null,
     sheet: activeSheet.value, file: sources.selected, board: activeBoardID.value,
+    sheet_grants: JSON.parse(JSON.stringify(newSheetGrants.value)),
   } : null
   const transferred = recoveredFrom
   if (record) journalStatus.value = 'Keeping local draft…'
@@ -300,7 +488,7 @@ function queueCheckpoint() {
   if (journalTimer) clearTimeout(journalTimer)
   journalTimer = setTimeout(() => { void checkpoint() }, 200)
 }
-watch([() => document.value && documentJSON(document.value), () => JSON.stringify(sources.changes), pending], queueCheckpoint, { deep: true })
+watch([() => document.value && documentJSON(document.value), () => JSON.stringify(sources.changes), () => JSON.stringify(newSheetGrants.value), pending], queueCheckpoint, { deep: true })
 async function readRecovery() {
   if (props.guest) return
   try { recovery.value = (await localDrafts(props.accountId, props.project.id)).filter(item => item.id !== journalID) }
@@ -316,6 +504,7 @@ async function restoreDraft(record: DraftRecord) {
     if (!current.notebook) throw new Error('The saved notebook is unavailable. The local copy is kept.')
     document.value = parseNotebook({ revision: record.base_revision, document: record.document })
     saved.value = record.base_document; revision.value = record.base_revision; pending.value = record.pending
+    newSheetGrants.value = JSON.parse(JSON.stringify(record.sheet_grants || {}))
     activeSheet.value = document.value.sheets.some(item => item.id === record.sheet) ? record.sheet : document.value.sheets[0]!.id
     activeBoardID.value = document.value.boards?.some(item => item.id === record.board) ? record.board : ''
     sources.restore(record.changes, record.file); inputs.resetDrafts(); inputEpoch.value++
@@ -352,7 +541,16 @@ async function load() {
   conflict.value = false
   try { accept(await api<NotebookResponse>(endpoint())); collapsedCells.value.clear(); loaded.value = true; journalReady = true; await checkpoint(); await readRecovery() }
   catch (cause) { failure(cause) }
-  finally { loading.value = false; journalReady = true }
+  finally { loading.value = false; journalReady = true; void offerPermissions() }
+}
+async function offerPermissions() {
+  if (permissionsChecked || props.guest || !props.project.permissions.manage || !document.value || dirty.value || recovery.value.length) return
+  permissionsChecked = true
+  try {
+    const value = await permissionOverview(props.project.id)
+    await nextTick()
+    if (!dirty.value && !window.document.querySelector('dialog[open]') && value.targets.some(target => target.required_grants.length || target.unavailable_grants)) permissions.value?.show(value)
+  } catch { /* Permission review remains available when the Core reconnects. */ }
 }
 async function create() {
   if (busy.value) return
@@ -366,6 +564,12 @@ async function save() {
   if (!document.value || (!dirty.value && !pending.value) || busy.value || !props.project.permissions.write || (!validTitles.value && !pending.value) || conflict.value) return
   saving.value = true
   error.value = ''
+  if (!documentDirty.value && !pending.value) {
+    try { await applyNewSheetGrants() }
+    catch (cause) { error.value = `Notebook saved; selected grants still need to be applied. ${cause instanceof Error ? cause.message : ''}` }
+    finally { saving.value = false; void checkpoint() }
+    return
+  }
   document.value.active_sheet = activeSheet.value
   const source = documentJSON(document.value)
   const edits = JSON.stringify(sources.changes)
@@ -379,13 +583,25 @@ async function save() {
     const remaining = Object.fromEntries(Object.entries(sources.changes).filter(([path, edit]) => JSON.stringify(edit) !== JSON.stringify(command.changes[path])))
     revision.value = result.notebook.revision
     saved.value = command.document
+    if (legacyBookmarksMigrated) {
+      try { localStorage.removeItem(bookmarkStorageKey); legacyBookmarks = []; legacyBookmarksMigrated = false } catch { /* Retry migration cleanup after the next successful Save. */ }
+    }
     sources.restore(remaining, sources.selected)
     pending.value = null
+    try { await applyNewSheetGrants() }
+    catch (cause) { error.value = `Notebook saved; selected grants still need to be applied. ${cause instanceof Error ? cause.message : ''}` }
   } catch (cause) {
     if (cause instanceof APIError && [400, 403, 404, 409, 413, 422, 507].includes(cause.status)) pending.value = null
     failure(cause)
   }
   finally { saving.value = false; void checkpoint() }
+}
+async function applyNewSheetGrants() {
+  for (const [id, grants] of Object.entries(newSheetGrants.value)) {
+    if (document.value?.sheets.some(sheet => sheet.id === id)) await applyPermissionGrants(props.project.id, id, grants, revision.value)
+    delete newSheetGrants.value[id]
+  }
+  void execution.refresh()
 }
 function changeSheet(operation: 'copy' | 'up' | 'down') {
   if (!document.value || !sheet.value || busy.value || conflict.value || !props.project.permissions.write || !discardParameterDrafts()) return
@@ -434,9 +650,15 @@ async function relocate() {
 }
 function addSheet() {
   if (!document.value || !discardParameterDrafts()) return
+  if (!props.guest) { void newSheetDialog.value?.show(`Sheet ${document.value.sheets.length + 1}`); return }
+  createSheetDraft(`Sheet ${document.value.sheets.length + 1}`, [])
+}
+function createSheetDraft(title: string, grants: string[]) {
+  if (!document.value) return
   const used = new Set(document.value.sheets.flatMap(value => value.cells.map(cell => cell.id)))
-  const added = { id: newId('sheet'), title: `Sheet ${document.value.sheets.length + 1}`, cells: [newCell('code', used)] }
+  const added = { id: newId('sheet'), title, cells: [newCell('code', used)] }
   document.value.sheets.push(added)
+  if (grants.length) newSheetGrants.value[added.id] = grants
   sources.selected = ''
   activeBoardID.value = ''
   activeSheet.value = added.id
@@ -518,9 +740,13 @@ function beforeUnload(event: BeforeUnloadEvent) {
 function shortcut(event: KeyboardEvent) {
   if (event.defaultPrevented) return
   if (boardDesigner.value?.isOpen()) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && document.value) { event.preventDefault(); startSearch(event.shiftKey, event.altKey); return }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'h' && document.value && (!event.metaKey || event.shiftKey)) { event.preventDefault(); startSearch(event.shiftKey, true); return }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'g' && searchOpen.value) { event.preventDefault(); searchPanel.value?.step(event.shiftKey ? -1 : 1, true); return }
   if (resourceLimits.value?.isOpen()) return
   if (preview.value?.isOpen()) return
   if (conflictReview.value?.isOpen() || sheetDialog.value?.open || relocateDialog.value?.open) return
+  if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && document.value) { event.preventDefault(); advanceBookmark(event.shiftKey ? -1 : 1); return }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void save() }
   if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
     const cell = sheet.value?.cells.find(value => value.id === selectedCell.value && value.kind === 'code')
@@ -528,6 +754,26 @@ function shortcut(event: KeyboardEvent) {
   }
 }
 defineExpose({ allowNavigation: () => { allowNavigation = true } })
+watch(() => {
+  const values = (document.value?.sheets || []).flatMap(sheet => sheet.cells.filter(cell => cell.kind === 'code').map(cell => ({ target: { kind: 'sheet', ownerId: sheet.id, cellId: cell.id } as BookmarkTarget, source: cell.source })))
+  for (const module of document.value?.modules || []) {
+    const change = sources.changes[module.path]
+    const source = change?.encoding === 'utf8' ? change.data : sources.selected === module.path ? sources.view?.text : undefined
+    if (typeof source === 'string') values.push({ target: { kind: 'module', ownerId: module.id }, source })
+  }
+  return values
+}, values => {
+  let entries = bookmarks.value
+  for (const { target, source } of values) {
+    const key = bookmarkTargetKey(target), old = bookmarkSources.get(key)
+    if (old === source) continue
+    entries = entries.map(item => bookmarkTargetKey(item) === key ? rebaseBookmark(item, old, source) : item)
+    bookmarkSources.set(key, source)
+  }
+  const seen = new Set<string>()
+  entries = entries.filter(item => { const key = bookmarkTargetKey(item) + ':' + item.line; if (seen.has(key)) return false; seen.add(key); return true })
+  if (props.project.permissions.write && JSON.stringify(entries) !== JSON.stringify(bookmarks.value)) bookmarks.value = entries
+}, { immediate: true, flush: 'sync' })
 onMounted(() => {
   void load()
   window.addEventListener('beforeunload', beforeUnload)
@@ -568,22 +814,32 @@ onUnmounted(() => {
       <button v-if="project.import_pending && project.import_command_id" @click="emit('resumeImport', project.import_command_id)">Resume import…</button>
       <button v-if="loaded && project.permissions.write && !project.import_pending" class="primary" :disabled="busy" @click="create"><NotebookIcon name="plus" />Create notebook</button>
     </div>
-    <div v-else class="notebook-shell" :class="{ 'notebook-shell--file': sources.selected }">
-      <aside class="notebook-sidebar" aria-label="Notebook navigation">
-        <div class="notebook-identity"><div class="heading-icon"><NotebookIcon name="book" /></div>
+    <div v-else class="notebook-shell" :class="{ 'notebook-shell--file': sources.selected, 'notebook-shell--search': searchOpen }">
+      <template v-if="searchOpen && searchDocument"><NotebookSearchPanel ref="searchPanel" :project-id="project.id" :revision="revision" :document="searchDocument!" :changes="sources.changes" :fields="searchCorpus.fields" :notices="searchCorpus.notices" :page="searchPage" :initial-scope="searchInitialScope" :focus-token="searchToken" :initial-replace="searchInitialReplace" :can-replace="canReplaceSearch" :apply-replacement="replaceSearch" @close="searchOpen = false" @reveal="revealSearch" @refresh="refreshSearchValues" /></template>
+      <aside v-show="!searchOpen" class="notebook-sidebar" aria-label="Notebook navigation">
+        <details class="notebook-bookmarks" :open="bookmarksOpen" @toggle="bookmarksOpen = ($event.target as HTMLDetailsElement).open">
+          <summary>Bookmarks ({{ bookmarks.length }})</summary>
+          <p class="source-note">Click a code line’s gutter or press Ctrl/⌘ F2 to toggle. F2 / Shift F2 navigates.</p>
+          <p v-if="!bookmarks.length" class="source-note">No bookmarks yet.</p>
+          <ul aria-label="Code bookmarks"><li v-for="item in bookmarks" :key="item.id">
+            <button class="plain bookmark-link" :disabled="!bookmarkLocation(item)" @click="revealBookmark(item)"><span>{{ bookmarkLabel(item) }}</span><code>{{ item.text || '(empty line)' }}</code></button>
+            <button v-if="project.permissions.write" class="plain" :disabled="!canEditBookmarks()" :aria-label="'Remove bookmark: ' + bookmarkLabel(item)" @click="removeBookmark(item.id)">×</button>
+          </li></ul>
+          <p class="source-note">Saved with the notebook. Use Save notebook to keep changes.</p>
+        </details>
+        <p v-if="bookmarkStatus" class="source-note" role="status">{{ bookmarkStatus }}</p>
+        <button class="plain" aria-label="Find in Notebook" @click="startSearch(true)">Find in Notebook…</button><div class="notebook-identity"><div class="heading-icon"><NotebookIcon name="book" /></div>
           <div><h2>{{ project.title }}</h2><p role="status" data-testid="notebook-save-status">{{ saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved' }}</p></div>
         </div>
         <div class="sidebar-section-title"><h3>Sheets</h3><button v-if="project.permissions.write" class="icon-button plain" aria-label="New sheet" title="New sheet" :disabled="busy || conflict" @click="addSheet"><NotebookIcon name="plus" /></button></div>
-        <nav class="sheet-list" aria-label="Sheets">
-          <button v-for="item in document.sheets" :key="item.id" class="plain sheet-link" :class="{ active: item.id === activeSheet && !sources.selected && !activeBoard }" :aria-current="item.id === activeSheet && !sources.selected && !activeBoard ? 'page' : undefined" @click="selectSheet(item.id)">
-            <NotebookIcon name="sheet" /><span>{{ item.title || 'Untitled sheet' }}</span><span class="sheet-cell-count">{{ item.cells.length }}</span>
-          </button>
-        </nav>
+        <NotebookSidebarList label="Sheets" :items="document.sheets.map(item => ({ id: item.id, title: item.title, count: item.cells.length }))"
+          :active="!sources.selected && !activeBoard ? activeSheet : ''" :editable="canReorderSidebar"
+          @select="selectSheet" @move="(id, target) => reorderSidebar('sheet', id, target)" />
         <div class="sidebar-section-title"><h3>Documentation</h3><button v-if="project.permissions.write" class="plain icon-button" aria-label="New Markdown document" title="New Markdown document" :disabled="fileChangesDisabled" @click="showFile('document')"><NotebookIcon name="plus" /></button></div>
         <nav class="project-file-list" aria-label="Documentation"><button v-for="file in markdownFiles" :key="file.path" class="plain sheet-link" :class="{ active: sources.selected === file.path }" :aria-current="sources.selected === file.path ? 'page' : undefined" :title="file.path" @click="openFile(file.path)"><NotebookIcon name="sheet" /><span>{{ file.path.slice('docs/'.length) }}</span><span v-if="sources.changes[file.path] !== undefined" aria-label="Unsaved file">•</span></button></nav>
         <p v-if="sources.ready && !markdownFiles.length" class="source-note">No Markdown documents yet</p>
         <div class="sidebar-section-title"><h3>Modules &amp; Files</h3><button v-if="project.permissions.write" class="plain icon-button" aria-label="New module" :disabled="fileChangesDisabled" @click="showFile('module')"><NotebookIcon name="plus" /></button></div>
-        <nav class="project-file-list" aria-label="Project files"><button v-for="file in otherFiles" :key="file.path" class="plain sheet-link" :class="{ active: sources.selected === file.path }" :aria-current="sources.selected === file.path ? 'page' : undefined" :title="file.path" @click="openFile(file.path)"><NotebookIcon :name="file.kind === 'module' ? 'sheet' : 'folder'" /><span>{{ file.module_id || file.path }}</span><span v-if="sources.changes[file.path] !== undefined" aria-label="Unsaved file">•</span></button></nav>
+        <nav class="project-file-list" aria-label="Project files"><NotebookModuleTree :files="moduleFiles" :selected="sources.selected" :changes="sources.changes" @open="openFile" /><button v-for="file in otherFiles" :key="file.path" class="plain sheet-link" :class="{ active: sources.selected === file.path }" :aria-current="sources.selected === file.path ? 'page' : undefined" :title="file.path" @click="openFile(file.path)"><NotebookIcon name="folder" /><span>{{ file.path }}</span><span v-if="sources.changes[file.path] !== undefined" aria-label="Unsaved file">•</span></button></nav>
         <p v-if="sources.indexBusy" class="source-note">Loading files…</p>
         <p v-else-if="sources.ready && !sources.files.length" class="source-note">No bundled files</p>
         <div class="sidebar-file-actions">
@@ -596,9 +852,14 @@ onUnmounted(() => {
         <button class="plain sheet-link" :disabled="!project.permissions.write || busy || conflict" @click="showInputs()"><NotebookIcon name="sheet" /><span>Project Inputs…</span></button>
         <button v-if="!guest" class="plain sheet-link environments-link" @click="environments?.show()"><NotebookIcon name="folder" /><span>Environments…</span></button>
         <button v-if="!guest" class="plain sheet-link dependencies-link" @click="dependencies?.show()"><NotebookIcon name="folder" /><span>Dependencies…</span></button>
+        <button v-if="!guest && project.permissions.manage" class="plain sheet-link" @click="permissions?.show()"><NotebookIcon name="folder" /><span>Permissions…</span></button>
         <button class="plain sheet-link" @click="resourceLimits?.show()"><NotebookIcon name="book" /><span>Resource limits…</span></button>
         <button v-if="!guest && execution.canExecute" class="plain sheet-link" :disabled="busy || dirty || conflict" @click="preview?.show()"><NotebookIcon name="play" /><span>Temporary preview…</span></button>
-        <template v-if="document.boards?.length || project.permissions.write"><div class="sidebar-section-title"><h3>Boards</h3><button v-if="project.permissions.write" class="icon-button plain" aria-label="New board" :disabled="busy || conflict || !execution.canExecute" @click="designBoard()"><NotebookIcon name="plus" /></button></div><nav class="sheet-list" aria-label="Boards"><button v-for="board in document.boards" :key="board.id" class="plain sheet-link" :class="{ active: board.id === activeBoardID && !sources.selected }" :aria-current="board.id === activeBoardID && !sources.selected ? 'page' : undefined" @click="selectBoard(board.id)"><NotebookIcon name="sheet" /><span>{{ board.title || 'Untitled board' }}</span></button></nav></template>
+        <template v-if="document.boards?.length || project.permissions.write">
+          <div class="sidebar-section-title"><h3>Boards</h3><button v-if="project.permissions.write" class="icon-button plain" aria-label="New board" :disabled="busy || conflict || !execution.canExecute" @click="designBoard()"><NotebookIcon name="plus" /></button></div>
+          <NotebookSidebarList label="Boards" :items="document.boards || []" :active="!sources.selected ? activeBoardID : ''" :editable="canReorderSidebar"
+            @select="selectBoard" @move="(id, target) => reorderSidebar('board', id, target)" />
+        </template>
         <div class="notebook-sidebar-footer">{{ project.permissions.write ? 'Server notebook' : 'Read-only notebook' }}</div>
       </aside>
       <div class="notebook-detail">
@@ -627,7 +888,7 @@ onUnmounted(() => {
         <div v-if="inputs.error || inputs.pending" class="execution-message" role="status" data-testid="input-status"><p>{{ inputs.error || 'Checking the parameter command. Accepted values are recovered without repeating the update.' }}</p><button :disabled="inputs.busy" @click="inputs.refresh">Check parameter status</button><button v-if="inputs.pending && inputs.unknown && execution.canExecute" :disabled="inputs.busy || execution.requestBusy || !!execution.pending" @click="inputs.retry">Retry pending input command</button></div>
         <div v-if="dirty && (document.inputs?.length || sheet?.cells.some(cell => cell.cell_ui?.inputs.length))" class="source-note parameter-save-note">Save notebook changes before applying parameter values.</div>
         <div v-if="sources.error" class="source-error" role="alert">{{ sources.error }} <button class="text-button" @click="sources.selected ? sources.open(sources.selected) : sources.index()">Retry files</button></div>
-        <NotebookFileEditor v-if="sources.selected" :key="sources.selected" :project-id="project.id" :file="sources.view" :path="sources.selected" :module-id="currentModule?.id" :auto-import="!!document.auto_imports?.includes(currentModule?.id || '')" :loading="sources.fileBusy" :writable="project.permissions.write" :disabled="fileChangesDisabled" :changed="sources.changes[sources.selected] !== undefined" :attachment="currentAttachment" @text="sources.text" @auto-import="sources.autoImport" @download="downloadFile" @remove="sources.remove" @relocate="showRelocate" @reveal="explorer?.show(sources.selected)" />
+        <NotebookFileEditor :bookmark-target="currentModule ? { kind: 'module', ownerId: currentModule.id } : undefined" v-if="sources.selected" :key="sources.selected" :project-id="project.id" :file="sources.view" :path="sources.selected" :reveal-search="searchNavigation?.origin.kind === 'module' && searchNavigation.origin.modulePath === sources.selected ? searchNavigation : undefined" :module-id="currentModule?.id" :auto-import="!!document.auto_imports?.includes(currentModule?.id || '')" :loading="sources.fileBusy" :writable="project.permissions.write" :disabled="fileChangesDisabled" :changed="sources.changes[sources.selected] !== undefined" :attachment="currentAttachment" @text="sources.text" @auto-import="sources.autoImport" @download="downloadFile" @remove="sources.remove" @relocate="showRelocate" @reveal="explorer?.show(sources.selected)" />
         <div v-if="!sources.selected" class="execution-toolbar">
           <span class="execution-status" role="status" data-testid="execution-status"><span class="runtime-dot" :class="{ 'is-running': execution.activeRun, 'is-offline': !execution.connected }"></span>{{ execution.status }}</span>
           <div v-if="execution.canExecute" class="execution-actions">
@@ -646,6 +907,7 @@ onUnmounted(() => {
         </div>
         <div v-if="execution.outdated" class="execution-note">The server has a newer saved notebook. <button class="text-button" :disabled="busy" @click="load">Reload notebook</button> before running.</div>
         <div v-if="execution.displayedResult?.rich_error" class="execution-note" role="alert">{{ execution.displayedResult.rich_error }}</div>
+        <div v-if="execution.artifactError" class="execution-note" role="status">{{ execution.artifactError }}</div>
         <div v-if="execution.displayedResult?.text_limited" class="execution-note" role="status">Published text exceeds the preview limits. Values are unavailable; reduce the number or size of requested variables.</div>
         <div v-if="execution.displayedResult?.error || execution.displayedResult?.environment_error || execution.displayedResult?.task_errors.length" class="execution-failure" role="alert">
           <p v-if="environmentErrorTarget"><button class="plain text-button" @click="revealError(environmentErrorTarget.cell, environmentErrorTarget.diagnostic)">{{ execution.displayedResult?.environment_error }}</button></p>
@@ -656,7 +918,7 @@ onUnmounted(() => {
         <div v-if="execution.selectedHistory" class="execution-note">Viewing run {{ execution.selectedHistory.slice(0, 8) }}. <button class="text-button" @click="execution.selectedHistory = ''">Show latest results</button></div>
         <NotebookBoardView v-if="activeBoard && !sources.selected" :key="activeBoard.id + ':' + inputEpoch" :board="activeBoard" :context="boardContext" :can-design="project.permissions.write" :design-disabled="busy || conflict || !execution.canExecute" @open-sheet="selectSheet(activeBoard.sheet)" @design="designBoard(activeBoard)" @duplicate="designBoard(activeBoard, true)" @remove="removeBoard" />
         <div v-if="sheet && !sources.selected && !activeBoard" class="notebook-cells">
-          <article v-for="(cell, index) in sheet.cells" :key="cell.id" class="notebook-cell" :class="{ selected: cell.id === selectedCell, 'text-cell': cell.kind === 'text' }" data-testid="notebook-cell" @focusin="selectedCell = cell.id">
+          <article v-for="(cell, index) in sheet.cells" :key="cell.id" :data-search-cell="cell.id" :data-search-owner="activeSheet" class="notebook-cell" :class="{ selected: cell.id === selectedCell, 'text-cell': cell.kind === 'text' }" data-testid="notebook-cell" @focusin="selectedCell = cell.id">
             <div class="cell-toolbar"><span class="cell-number">{{ index + 1 }}</span><span class="cell-kind">{{ cell.kind === 'code' ? 'Code' : cell.kind === 'text' ? 'Text' : cell.kind }}</span>
               <select v-if="cell.kind === 'code' && project.permissions.write" :value="cell.mode || 'manual'" @change="cell.mode = ($event.target as HTMLSelectElement).value" class="cell-mode-select" :aria-label="`Execution mode for cell ${index + 1}`" :disabled="busy || conflict"><option value="manual">Manual</option><option value="watch">Watch</option></select><span v-else-if="cell.kind === 'code'" class="cell-mode">{{ cell.mode === 'watch' ? 'Watch' : 'Manual' }}</span>
               <span v-if="execution.runtime?.iteration_ready?.includes(cell.id)" role="status">Cycle completed · ready for the next manual iteration</span>
@@ -675,8 +937,8 @@ onUnmounted(() => {
             <NotebookCellComponents v-if="cell.cell_ui" :key="cell.id + '-pre-' + inputEpoch" :cell-id="cell.id" :components="cell.cell_ui.pre" :definitions="cell.cell_ui.inputs" :state="inputState(cell.id)" :presentation="execution.cellPresentation(cell.id, cell.source)" :disabled="!canApply(cell.id) || inputState(cell.id)?.can_apply !== true" :on-apply="(values, version) => inputs.apply(cell.id, values, version)" @dirty="inputs.dirtyForm" />
             <label class="sr-only" :for="`cell-source-${cell.id}`">{{ cell.kind === 'text' ? 'Text' : 'Code' }} cell {{ index + 1 }}</label>
             <p v-if="canCollapse(cell) && collapsedCells.has(cellKey(cell))" class="source-collapsed" data-testid="source-collapsed">{{ cell.source.split('\n').length }} lines · {{ cell.source.split('\n').find(line => line.trim()) || 'Empty code cell' }}</p>
-            <NotebookTextEditor v-if="cell.kind === 'text'" :content="{ source: cell.source, formatting: cell.formatting }" :label="`Text cell ${index + 1}`" :source-id="`cell-source-${cell.id}`" :readonly="!project.permissions.write || conflict" :disabled="busy" :variables="execution.textVariables(cell.id)" @change="updateText(cell, $event)" />
-            <NotebookCodeEditor v-else v-show="!canCollapse(cell) || !collapsedCells.has(cellKey(cell))" :source-id="`cell-source-${cell.id}`" v-model="cell.source" :label="`Code cell ${index + 1}`" :readonly="!project.permissions.write || !plainCell(cell) || conflict" :disabled="busy" :sputnik="cell.kind === 'code'" :diagnostics="execution.cellPresentation(cell.id, cell.source).diagnostics" :diagnostics-truncated="execution.cellPresentation(cell.id, cell.source).diagnostics_truncated" :reveal-diagnostic="errorTarget?.cell === cell.id ? errorTarget.diagnostic : undefined" :stale="execution.cellPresentation(cell.id, cell.source).diagnostics_stale" placeholder="Write Sputnik code…" />
+            <NotebookTextEditor v-if="cell.kind === 'text'" :reveal-search="searchNavigation?.origin.kind === 'sheet' && searchNavigation.origin.ownerId === activeSheet && searchNavigation.origin.cellId === cell.id && searchNavigation.representation === 'source' ? searchNavigation : undefined" :content="{ source: cell.source, formatting: cell.formatting }" :label="`Text cell ${index + 1}`" :source-id="`cell-source-${cell.id}`" :readonly="!project.permissions.write || conflict" :disabled="busy" :variables="execution.textVariables(cell.id)" @change="updateText(cell, $event)" />
+            <NotebookCodeEditor :bookmark-target="cell.kind === 'code' ? { kind: 'sheet', ownerId: activeSheet, cellId: cell.id } : undefined" v-else v-show="!canCollapse(cell) || !collapsedCells.has(cellKey(cell))" :source-id="`cell-source-${cell.id}`" v-model="cell.source" :label="`Code cell ${index + 1}`" :readonly="!project.permissions.write || !plainCell(cell) || conflict" :disabled="busy" :sputnik="cell.kind === 'code'" :diagnostics="execution.cellPresentation(cell.id, cell.source).diagnostics" :diagnostics-truncated="execution.cellPresentation(cell.id, cell.source).diagnostics_truncated" :reveal-diagnostic="errorTarget?.cell === cell.id ? errorTarget.diagnostic : undefined" :reveal-search="searchNavigation?.origin.kind === 'sheet' && searchNavigation.origin.ownerId === activeSheet && searchNavigation.origin.cellId === cell.id && searchNavigation.representation === 'source' ? searchNavigation : undefined" :stale="execution.cellPresentation(cell.id, cell.source).diagnostics_stale" placeholder="Write Sputnik code…" />
             <p v-if="!['code', 'text'].includes(cell.kind)" class="cell-preserved">This content is preserved and read-only in this editor.</p>
             <NotebookCellOutput v-if="cell.kind === 'code'" :presentation="execution.cellPresentation(cell.id, cell.source)" :components="[...(cell.cell_ui?.pre || []), ...(cell.cell_ui?.post || [])]" @reveal-error="revealError(cell, $event)" />
             <NotebookCellComponents v-if="cell.cell_ui" :key="cell.id + '-post-' + inputEpoch" :cell-id="cell.id" :components="cell.cell_ui.post" :definitions="cell.cell_ui.inputs" :state="inputState(cell.id)" :presentation="execution.cellPresentation(cell.id, cell.source)" :disabled="!canApply(cell.id) || inputState(cell.id)?.can_apply !== true" :on-apply="(values, version) => inputs.apply(cell.id, values, version)" @dirty="inputs.dirtyForm" />
@@ -706,13 +968,15 @@ onUnmounted(() => {
       </div>
     </div>
     <NotebookInputDesigner v-if="document" ref="designer" :document="document" :disabled="busy || conflict || !project.permissions.write" @changed="inputDraftChanged" />
-    <NotebookBoardDesigner v-if="document" ref="boardDesigner" :document="document" :project-id="guest ? undefined : project.id" :providers="packageCatalog.providers" :disabled="busy || conflict || !project.permissions.write || !execution.canExecute" @commit="commitBoard" @dirty="boardDesignDirty = $event" />
+    <NotebookBoardDesigner v-if="document" ref="boardDesigner" :document="document" :project-id="guest ? undefined : project.id" :providers="packageCatalog.providers" :disabled="busy || conflict || !project.permissions.write || !execution.canExecute" @commit="commitBoard" @dirty="boardDesignDirty = $event" @search-draft="searchBoardDraft = $event" />
     <NotebookRuns v-if="document" ref="runSnapshots" :project-id="project.id" :account-id="accountId" :guest="!!guest" :document="document" :revision="revision" :sheet-id="activeSheet" :writable="project.permissions.write && execution.canExecute" :can-restore="canApply(null) && !inputs.busy && !inputs.pending && !inputs.dirty" :states="inputs.states" :on-restore="(cell,values,version) => inputs.apply(cell,values,version)" @changed="execution.loadHistory(); execution.refresh()" />
     <NotebookHistory ref="history" :project-id="project.id" :title="project.title" />
     <NotebookEnvironments v-if="!guest && document" ref="environments" :project-id="project.id" :account-id="accountId" :revision="revision" :sheets="document.sheets" :sheet-id="activeSheet" :writable="project.permissions.manage && execution.canExecute" :disabled="busy || dirty || !!execution.pending" @changed="execution.refresh" />
+    <NotebookPermissions v-if="!guest && document && project.permissions.manage" ref="permissions" :project-id="project.id" :revision="revision" :disabled="busy || dirty || !!execution.pending || execution.runs.some(run => !terminal(run.state))" @changed="execution.refresh" />
+    <NotebookNewSheet v-if="!guest && document" ref="newSheetDialog" :project-id="project.id" :can-grant="project.permissions.manage" :disabled="busy || conflict" @create="createSheetDraft" />
     <NotebookDependencies v-if="!guest" ref="dependencies" :project-id="project.id" :account-id="accountId" :recommendations="packageCatalog.recommendations" @opened="refreshPackageCatalog" @changed="dependenciesChanged" @permissions="environments?.show(true, $event)" />
     <NotebookResourceLimits v-if="document" ref="resourceLimits" :project-id="project.id" :policy="document.resource_policy" :writable="project.permissions.write && execution.canExecute" :disabled="busy || conflict" @change="document.resource_policy = $event" @dirty="resourceDraftDirty = $event" />
-    <NotebookPreview v-if="!guest && document" ref="preview" :project-id="project.id" :enabled="execution.canExecute && !busy && !dirty && !conflict" />
+    <NotebookPreview v-if="!guest && document" ref="preview" :project-id="project.id" :enabled="execution.canExecute && !busy && !dirty && !conflict" @reveal-output="revealOutput" />
     <NotebookSaveConflict ref="conflictReview" :project-id="project.id" @rebase="rebaseDraft" />
     <dialog ref="importsDialog" class="notebook-dialog" aria-labelledby="sheet-imports-title"><form @submit.prevent="saveImports">
       <h2 id="sheet-imports-title">Imports · {{ sheet?.title }}</h2>
@@ -745,7 +1009,7 @@ onUnmounted(() => {
     </form></dialog>
     <dialog ref="relocateDialog" class="notebook-dialog" aria-labelledby="relocate-title" @cancel="relocating && $event.preventDefault()"><form @submit.prevent="relocate">
       <div class="dialog-heading"><h2 id="relocate-title">Rename or move {{ currentModule ? 'module' : 'file' }}</h2><button type="button" class="plain icon-button" aria-label="Close rename or move" :disabled="relocating" @click="relocateDialog?.close()">×</button></div>
-      <template v-if="currentModule"><label for="relocated-module">New module name</label><input id="relocated-module" v-model="relocatedModule" maxlength="64" required :disabled="relocating"></template>
+      <template v-if="currentModule"><label for="relocated-module">New module name</label><input id="relocated-module" v-model="relocatedModule" maxlength="256" required :disabled="relocating"></template>
       <label for="relocated-path">Destination path</label><input id="relocated-path" v-model="relocatedPath" required :disabled="relocating">
       <p v-if="relocatedModulePath">The renamed module will be saved as <code>{{ relocatedModulePath }}</code>.</p>
       <p>File contents move with the path. {{ currentModule ? 'Module metadata, its package declaration, auto-imports and board actions follow the new name.' : '' }} References inside other source code and resource paths must be updated manually. Save notebook commits all changes together.</p>
@@ -754,7 +1018,7 @@ onUnmounted(() => {
     <NotebookFileExplorer v-if="document" ref="explorer" :files="sources.files" :writable="project.permissions.write" :disabled="fileChangesDisabled" :move-folder="moveFolder" :remove-folder="sources.removeFolder" @open="openFile" />
     <dialog ref="fileDialog" class="notebook-dialog" aria-labelledby="file-dialog-title" @cancel="addingFile && $event.preventDefault()"><form @submit.prevent="addFile">
       <div class="dialog-heading"><h2 id="file-dialog-title">{{ fileDialogTitle }}</h2><button type="button" class="plain icon-button" aria-label="Close file dialog" :disabled="addingFile" @click="fileDialog?.close()">×</button></div>
-      <template v-if="fileMode === 'module'"><label for="module-name">Module name</label><input id="module-name" v-model="moduleName" required maxlength="64" placeholder="helpers"><p class="source-note">Source will be saved in modules/{{ moduleName || 'helpers' }}.s</p></template>
+      <template v-if="fileMode === 'module'"><label for="module-name">Module name</label><input id="module-name" v-model="moduleName" required maxlength="256" placeholder="models.image.encoder"><p class="source-note">Use dots for folders. Source will be saved in modules/{{ (moduleName || 'helpers').replaceAll('.', '/') }}.s</p></template>
       <template v-else-if="fileMode === 'document'"><label for="markdown-name">Document name</label><input id="markdown-name" v-model="moduleName" required maxlength="200" placeholder="README.md"><p class="source-note">Markdown documents are stored in docs/.</p></template>
       <template v-else-if="fileMode === 'folder'"><label for="resource-folder">Folder to attach</label><input id="resource-folder" type="file" webkitdirectory multiple required :disabled="addingFile" @change="folderFiles = Array.from(($event.target as HTMLInputElement).files || [])"><p class="source-note">Files are copied into resources/ with their folder structure. {{ guest ? `Up to ${guestUpload.fileLabel} per file and ${guestUpload.batchLabel} of file changes per save.` : 'Up to 16 MiB per file and 64 MiB per book.' }}</p></template>
       <template v-else><label for="resource-file">Resource file</label><input id="resource-file" type="file" required :disabled="addingFile" @change="resource = ($event.target as HTMLInputElement).files?.[0] || null; resourcePath = resource ? 'resources/' + resource.name : ''"><label for="resource-path">Project path</label><input id="resource-path" v-model="resourcePath" required :disabled="addingFile" placeholder="resources/data.csv"><p class="source-note">{{ guest ? `Up to ${guestUpload.fileLabel} per file and ${guestUpload.batchLabel} of file changes per save.` : 'Up to 16 MiB per file. Text up to 1 MiB can be edited here.' }}</p></template>

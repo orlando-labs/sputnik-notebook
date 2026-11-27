@@ -36,6 +36,8 @@ struct NotebookComponentTool: Identifiable {
         Self(id: "execution_controls", title: "Execution Controls", symbol: "playpause", detail: "Run · Stop · Restart"),
         Self(id: "rich_text", title: "Text Cell", symbol: "textformat", detail: "Rich text · {{name}}"),
         Self(id: "text", title: "Text / Value", symbol: "text.alignleft", detail: "Published value"),
+        Self(id: "image", title: "Image", symbol: "photo", detail: "Image channel"),
+        Self(id: "image_carousel", title: "Image Carousel", symbol: "photo.on.rectangle.angled", detail: "Image series"),
         Self(id: "metric", title: "Metric / KPI", symbol: "number", detail: "Value · target · delta"),
         Self(id: "status", title: "Status / Alert", symbol: "info.bubble", detail: "State · reason · source"),
         Self(id: "log", title: "Log Viewer", symbol: "text.alignleft", detail: "Output · errors · search"),
@@ -52,8 +54,6 @@ struct NotebookComponentTool: Identifiable {
         Self(id: "stopwatch", title: "Stopwatch", symbol: "stopwatch", detail: "Measure a code block"),
         Self(id: "plot", title: "Figure", symbol: "photo", detail: "Sheet display"),
         Self(id: "live_chart", title: "Live Chart", symbol: "chart.xyaxis.line", detail: "Point channel"),
-        Self(id: "image", title: "Image", symbol: "photo", detail: "Image channel"),
-        Self(id: "image_carousel", title: "Image Carousel", symbol: "photo.on.rectangle.angled", detail: "Image series"),
         Self(id: "run", title: "Run Button", symbol: "play.rectangle", detail: "Run a cell"),
         Self(id: "periodic_work", title: "Periodic Work", symbol: "timer", detail: "Call a module function")
     ]
@@ -350,6 +350,8 @@ struct NotebookBoardComponent: Codable, Identifiable {
     var audio_asset: String? = nil
     var audio_name: String? = nil
     var image_id: String? = nil, image_mode: String? = nil, caption: String? = nil
+    var image_max_height: Double? = nil
+    var shadow: Bool? = nil
     var image_allow_save: Bool? = nil, image_allow_load: Bool? = nil, image_allow_read: Bool? = nil
     var image_annotator: Bool? = nil
     var annotation_id: String? = nil
@@ -376,6 +378,7 @@ struct NotebookBoardComponent: Codable, Identifiable {
     var text_content: NotebookTextContent? = nil
     var text_mode: String? = nil
     var progress_id: String? = nil
+    var show_eta: Bool? = nil
     var stopwatch_id: String? = nil
     var control: NotebookInputControl? = nil
     var fields: [NotebookFormField]? = nil
@@ -579,7 +582,7 @@ struct NotebookCellUI: Codable {
     var pre: [NotebookBoardComponent] = []
     var post: [NotebookBoardComponent] = []
     static let supportedKinds = ["input", "parameter_form", "live_chart", "metric", "image", "table", "audio"]
-    static let paletteKinds = ["input", "config_editor", "parameter_form", "live_chart", "metric", "image", "table", "audio"]
+    static let paletteKinds = ["input", "config_editor", "parameter_form", "image", "live_chart", "metric", "table", "audio"]
 }
 
 extension NotebookBoardComponent {

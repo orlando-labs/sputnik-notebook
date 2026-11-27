@@ -8,7 +8,7 @@ struct NotebookPeriodicSettings: Equatable {
 
     var validationError: String? {
         let identifier = #"^[A-Za-z_][A-Za-z0-9_]*$"#
-        if module.range(of: identifier, options: .regularExpression) == nil ||
+        if module.range(of: #"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"#, options: .regularExpression) == nil ||
             function.range(of: identifier, options: .regularExpression) == nil {
             return "Choose a module and an exported function name."
         }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { api, APIError } from './api'
 import { documentJSON } from './document-json'
 import { newId, parseNotebook, type NotebookDocument, type NotebookResponse } from './notebook'
@@ -10,10 +10,26 @@ import NotebookTextEditor from './NotebookTextEditor.vue'
 import NotebookCodeEditor from './NotebookCodeEditor.vue'
 import type { CodeDiagnostic } from './diagnostics'
 import { textVariables as resolveTextVariables } from './text-variables'
+import { outputNavigationKey, outputSource, outputSourceNavigation, type OutputSource } from './output-source'
+import type { SearchNavigation } from './search'
 const props = defineProps<{ projectId: string; enabled: boolean }>()
+const emit = defineEmits<{ revealOutput: [source: OutputSource] }>()
 const dialog = ref<HTMLDialogElement>(), document = ref<NotebookDocument | null>(null), session = ref(''), revision = ref(''), saved = ref(''), activeSheet = ref('')
 const resources = ref<ResourceStatus | null>(null), runs = ref<RunSummary[]>([]), result = ref<RunResult | null>(null), error = ref(''), busy = ref(false), stale = ref(false)
 const errorTarget = ref<{ cell: string; diagnostic: CodeDiagnostic }>()
+const outputTarget = ref<SearchNavigation>()
+provide(outputNavigationKey, {
+  source: event => outputSource(event, document.value, activeSheet.value),
+  reveal: async target => {
+    if (target.kind === 'module') { close(); emit('revealOutput', target); return }
+    const text = document.value?.sheets.find(sheet => sheet.id === target.sheetId)?.cells.find(cell => cell.id === target.cellId)?.source
+    if (text === undefined) return
+    activeSheet.value = target.sheetId
+    outputTarget.value = outputSourceNavigation(target, props.projectId, text, (outputTarget.value?.id || 0) + 1)
+    await nextTick(); await nextTick()
+    dialog.value?.querySelector<HTMLElement>(`[data-output-cell="${target.cellId}"] textarea`)?.scrollIntoView({ block: 'center' })
+  },
+})
 function revealError(cell: string, diagnostic: CodeDiagnostic) { errorTarget.value = { cell, diagnostic: { ...diagnostic } } }
 type Command = { kind: 'save' | 'run' | 'stop'; path: string; method: string; body: { command_id: string; [key: string]: unknown } }
 type PreviewStatus = { lease_seconds: number; resources: ResourceStatus; runs: RunSummary[] }
@@ -162,7 +178,7 @@ defineExpose({ show: open, isOpen: () => !!dialog.value?.open })
     <template v-if="document"><div class="preview-toolbar"><select v-model="activeSheet" aria-label="Preview sheet" :disabled="locked"><option v-for="sheet in document.sheets" :key="sheet.id" :value="sheet.id">{{ sheet.title }}</option></select><button :disabled="locked || !dirty" @click="save">Save preview copy</button><button :disabled="locked || dirty || !!active || resources?.remaining_ms === '0' || !sheet?.cells.some(cell => cell.kind === 'code')" @click="run">Run preview sheet</button><button :disabled="!active || busy || !!pending || stale" @click="stop()">Stop preview</button><button v-if="active" :disabled="busy || !!pending || stale" @click="stop(true)">Force Stop preview…</button></div>
       <p role="status" class="source-note">{{ dirty ? 'Preview has unsaved changes. Save this copy before running.' : 'Preview copy saved' }}</p>
       <p v-if="result?.error || result?.environment_error || result?.rich_error" class="source-error" role="alert">{{ result.error || result.environment_error || result.rich_error }}</p><pre v-for="(message, index) in result?.task_errors || []" :key="index" class="source-error">{{ message }}</pre>
-      <div class="notebook-cells"><article v-for="(cell, index) in sheet?.cells || []" :key="cell.id" class="notebook-cell"><div class="cell-toolbar">{{ index + 1 }} · {{ cell.kind }}</div><NotebookTextEditor v-if="cell.kind === 'text'" :content="cell" :label="'Preview text cell ' + (index + 1)" :disabled="locked" :variables="textVariables(cell.id)" @change="cell.source = $event.source; cell.formatting = $event.formatting" /><NotebookCodeEditor v-else v-model="cell.source" :label="'Preview code cell ' + (index + 1)" :readonly="cell.kind !== 'code'" :disabled="locked" :sputnik="cell.kind === 'code'" :diagnostics="presentation(cell.id, cell.source)?.diagnostics" :reveal-diagnostic="errorTarget?.cell === cell.id ? errorTarget.diagnostic : undefined" :stale="presentation(cell.id, cell.source)?.stale" /><NotebookCellOutput v-if="presentation(cell.id, cell.source)" :presentation="presentation(cell.id, cell.source)!" @reveal-error="revealError(cell.id, $event)" /></article></div>
+      <div class="notebook-cells"><article v-for="(cell, index) in sheet?.cells || []" :key="cell.id" :data-output-cell="cell.id" class="notebook-cell"><div class="cell-toolbar">{{ index + 1 }} · {{ cell.kind }}</div><NotebookTextEditor v-if="cell.kind === 'text'" :content="cell" :label="'Preview text cell ' + (index + 1)" :disabled="locked" :variables="textVariables(cell.id)" @change="cell.source = $event.source; cell.formatting = $event.formatting" /><NotebookCodeEditor v-else v-model="cell.source" :label="'Preview code cell ' + (index + 1)" :readonly="cell.kind !== 'code'" :disabled="locked" :sputnik="cell.kind === 'code'" :diagnostics="presentation(cell.id, cell.source)?.diagnostics" :reveal-diagnostic="errorTarget?.cell === cell.id ? errorTarget.diagnostic : undefined" :reveal-search="outputTarget?.origin.cellId === cell.id ? outputTarget : undefined" :stale="presentation(cell.id, cell.source)?.stale" /><NotebookCellOutput v-if="presentation(cell.id, cell.source)" :presentation="presentation(cell.id, cell.source)!" @reveal-error="revealError(cell.id, $event)" /></article></div>
       <p class="source-note">This preview supports sheet source edits and Run All with existing bundled dependencies. Boards, parameter controls and dependency installation use the full notebook workspace.</p>
     </template>
     <div class="dialog-actions"><button :disabled="busy || !enabled" @click="open">Open fresh preview</button><button @click="close">Close preview</button></div>

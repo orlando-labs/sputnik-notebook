@@ -21,7 +21,10 @@ struct NotebookTaskMonitorView: View {
                                     Text("Task \(index + 1) · \(task.state)")
                                     Spacer(); Text(String(format: "%.2f s", Double(task.elapsed_ms) / 1000)).monospacedDigit()
                                 }.font(.caption)
-                                if !task.error.isEmpty { Text(task.error).font(.caption).foregroundStyle(NotebookPalette.error).textSelection(.enabled) }
+                                if !task.error.isEmpty {
+                                    Text(task.error).font(.caption).foregroundStyle(NotebookPalette.error).textSelection(.enabled)
+                                    NotebookGrantRecoveryButton(model: model, tab: tab, message: task.error)
+                                }
                                 if !task.file.isEmpty {
                                     Text("\(tab.cellLabel(for: task.cell)) · line \(task.line)").font(.caption2).foregroundStyle(NotebookPalette.muted)
                                 }

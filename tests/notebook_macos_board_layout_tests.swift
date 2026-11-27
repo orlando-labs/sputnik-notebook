@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 private struct BoardLayoutFailure: Error { let message: String }
@@ -21,6 +22,23 @@ private struct RangeSliderHarness: View {
         NotebookRangeControlView(text: $state.text, control: state.control)
             .padding(24).frame(width: 480)
             .background(NotebookPalette.canvas).foregroundStyle(NotebookPalette.ink)
+    }
+}
+
+private final class DesignerSheetState: ObservableObject {
+    @Published var presented = false
+}
+
+private struct DesignerSheetHarness: View {
+    @ObservedObject var state: DesignerSheetState
+    @ObservedObject var model: NotebookModel
+    let board: NotebookBoard
+    var body: some View {
+        Text("Board Designer sheet regression")
+            .frame(width: 1240, height: 840)
+            .sheet(isPresented: $state.presented) {
+                NotebookBoardEditor(model: model, board: board, document: model.documentIdentity)
+            }
     }
 }
 private struct MeasuredCell: NSViewRepresentable {
@@ -52,6 +70,11 @@ private enum BoardLayoutTests {
         var window: NSWindow?
         defer { window?.close(); try? FileManager.default.removeItem(at: root) }
         do {
+            try await designerSheetTests()
+            if CommandLine.arguments.contains("--designer-sheet") {
+                print("notebook macOS designer sheet tests passed")
+                return
+            }
             try await dragTests()
             try panelGridTests()
             try inputBindingTests()
@@ -143,6 +166,57 @@ private enum BoardLayoutTests {
             fputs("board layout tests failed: \(error)\n", stderr)
             exit(1)
         }
+    }
+
+    @MainActor private static func designerSheetTests() async throws {
+        let model = NotebookModel()
+        let state = DesignerSheetState()
+        let board = NotebookBoard(id: "cam", title: "CAM", sheet: "main", columns: 2, components: [
+            NotebookBoardComponent(id: "intro", kind: "rich_text", title: "CAM significance", row: "intro", span: 12,
+                text_content: NotebookTextContent(source: "CAM after background training"), text_mode: "markdown"),
+            NotebookBoardComponent(id: "cam", kind: "image_carousel", title: "Original | CAM | mask", image_id: "cam-examples", row: "cam", span: 12),
+            NotebookBoardComponent(id: "predicted", kind: "image_carousel", title: "Predicted class CAM", image_id: "predicted-cam", row: "predicted", span: 12),
+            NotebookBoardComponent(id: "evolution", kind: "image_carousel", title: "CAM before / after", image_id: "cam-evolution", row: "evolution", span: 12)
+        ], rows: [NotebookBoardRow(id: "intro"), NotebookBoardRow(id: "cam", height: 340),
+                  NotebookBoardRow(id: "predicted", height: 320), NotebookBoardRow(id: "evolution", height: 350)])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 840),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+        let host = NSHostingView(rootView: DesignerSheetHarness(state: state, model: model, board: board))
+        host.sizingOptions = []
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        var draftUpdates = 0
+        let subscription = model.$searchBoardDraft.dropFirst().sink { _ in draftUpdates += 1 }
+        defer { subscription.cancel() }
+        state.presented = true
+        for _ in 0..<100 where window.attachedSheet == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        guard let sheet = window.attachedSheet else { throw BoardLayoutFailure(message: "designer opens as a native sheet") }
+        for _ in 0..<10 {
+            model.objectWillChange.send()
+            host.needsLayout = true
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try check(model.boardEditorOpen && model.searchBoardDraft?.title == "CAM" && draftUpdates == 1,
+                  "opening and redrawing the designer must publish one initial draft, without phantom edits: \(draftUpdates)")
+        try editField("Board title", text: "Edited CAM", window: sheet)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        try check(model.searchBoardDraft?.title == "Edited CAM" && draftUpdates == 2,
+                  "a real edit publishes one updated draft: \(draftUpdates)")
+        for _ in 0..<10 {
+            model.objectWillChange.send()
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try check(draftUpdates == 2, "redrawing an edited board does not create more changes")
+        guard let content = sheet.contentView else { throw BoardLayoutFailure(message: "designer content missing") }
+        try click(content, window: sheet, x: content.bounds.width - 165, fromTop: content.bounds.height - 27)
+        for _ in 0..<100 where window.attachedSheet != nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        try check(window.attachedSheet == nil && !model.boardEditorOpen && model.searchBoardDraft == nil,
+                  "Cancel closes the sheet, releases the editing lock and discards its draft")
     }
 
     @MainActor private static func boardModuleApplyTests(root: URL, window: NSWindow) async throws {
@@ -625,10 +699,10 @@ private enum BoardLayoutTests {
         if let output { try snapshot(host, path: URL(fileURLWithPath: output).appendingPathComponent("components-runtime.png")) }
         model.editSource("answer = 84\n[answer, \"updated\"]\n", cell: published, tab: controller)
         try await Task.sleep(nanoseconds: 100_000_000)
-        try check(previews.allSatisfy { $0.string.contains("stale") }, "retained text labels stale references after code edits")
+        try check(previews.allSatisfy { $0.string.contains("STALE") }, "retained text labels stale references with STALE after code edits")
         let reran = await withCheckedContinuation { c in model.perform("run_all", tab: controller) { c.resume(returning: $0) } }
         try await Task.sleep(nanoseconds: 150_000_000)
-        try check(reran && previews.allSatisfy { $0.string.contains("84") && !$0.string.contains("stale") },
+        try check(reran && previews.allSatisfy { $0.string.contains("84") && !$0.string.contains("STALE") },
                   "run mode refreshes interpolation after evaluation")
         try check(before == Data(contentsOf: URL(fileURLWithPath: model.snapshot!.path).appendingPathComponent("project.json")),
                   "running and rendering never persist interpolated values")

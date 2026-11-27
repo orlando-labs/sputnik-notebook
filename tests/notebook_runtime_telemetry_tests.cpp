@@ -34,13 +34,13 @@ int main() {
     auto events = out->events();
     std::size_t bytes = 0; for (const auto &event : events) bytes += event.text.size();
     check(bytes < 263000 && events.size() <= 2049 && events[0].stream == "truncation", "live logs keep bounded bytes/events and an explicit loss marker");
-    check(out->to_string().size() <= 262144 && out->revision() == 6000, "cell text buffer is bounded and revisions survive pruning");
+    check(out->to_string().size() <= 262144 && out->revision() == 3000, "cell text buffer is bounded and atomic line revisions survive pruning");
     auto buffer = RuntimeTextWriter::buffer(); buffer->write_str(std::string(300000, 'a'));
     check(buffer->to_string().size() == 300000, "ordinary string buffers keep their semantics");
     Presentation value; value.telemetry = snapshot; value.telemetry.cpu_percent = 32.5; value.telemetry.resident_bytes = 1000000; value.telemetry.sampled_ms = 17;
     CellPresentation cell; cell.id = 1; cell.output = events; cell.output_revision = out->revision(); value.cells.push_back(cell);
     const auto roundtrip = decode_presentation(encode_presentation(value));
-    check(roundtrip.telemetry.tasks.size() == 512 && roundtrip.telemetry.cpu_percent == 32.5 && roundtrip.cells[0].output_revision == 6000, "typed telemetry and logs survive the worker protocol");
+    check(roundtrip.telemetry.tasks.size() == 512 && roundtrip.telemetry.cpu_percent == 32.5 && roundtrip.cells[0].output_revision == 3000, "typed telemetry and logs survive the worker protocol");
     std::cout << "Runtime telemetry passed: real task membership, parent isolation, failures, bounded retention, log truncation and binary presentation\n";
   } catch (const std::exception &error) { std::cerr << "Runtime telemetry failed: " << error.what() << '\n'; return 1; }
 }

@@ -70,7 +70,7 @@ static void prepare(const fs::path &torch, const fs::path &plot, const fs::path 
          {"native_sha256", quoted(sputnik::lexer::sha256_hex(read(library)))}}});
   }
   document.dependencies.push_back({plot.string(), false, {}});
-  document.dependencies.push_back({(base.parent_path() / "sputnik-lang/packages/progressbar").string(), false, {}});
+  document.dependencies.push_back({(base.parent_path() / "progressbar").string(), false, {}});
   ProjectBoard board; board.id = "training"; board.title = "Training dashboard";
   board.sheet = document.sheets[0].id; board.columns = 1;
   board.components.push_back({"training_progress", "progress", "Training progress", {}, training, "",

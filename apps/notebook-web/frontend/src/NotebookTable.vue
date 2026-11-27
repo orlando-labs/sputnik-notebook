@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { searchNavigationKey, searchTableVersion } from './search'
 import { compareValues, download, tableCSV, tableMarkdown, type TableSnapshot } from './rich'
 
 const props = defineProps<{ table: TableSnapshot; caption?: string; selectedId?: string }>()
@@ -9,6 +10,19 @@ const column = ref<number | null>(null)
 const ascending = ref(true)
 const page = ref(0)
 const selected = ref('')
+const root = ref<HTMLElement>(), navigation = inject(searchNavigationKey, ref(undefined))
+async function revealSearch() {
+  const request = navigation.value, target = request?.origin.table
+  if (!request || !target || !root.value || target.snapshot !== searchTableVersion(props.table)) return
+  const card = root.value.closest<HTMLElement>('[data-board-component]'), cell = root.value.closest<HTMLElement>('[data-search-cell]')
+  if (request.origin.kind === 'board' ? root.value.closest<HTMLElement>('[data-search-board]')?.dataset.searchBoard !== request.origin.ownerId : cell?.dataset.searchOwner !== request.origin.ownerId) return
+  if (request.origin.componentId ? card?.dataset.boardComponent !== request.origin.componentId : cell?.dataset.searchCell !== request.origin.cellId) return
+  query.value = ''; await nextTick()
+  const index = rows.value.findIndex(row => row.id === target.rowID)
+  if (index >= 0) { page.value = Math.floor(index / pageSize); selected.value = target.rowID!; await nextTick(); [...root.value.querySelectorAll<HTMLElement>('[data-table-row]')].find(node => node.dataset.tableRow === target.rowID)?.scrollIntoView({ block: 'center' }) }
+}
+watch(() => navigation.value?.id, () => { void nextTick(revealSearch) }, { immediate: true })
+onMounted(() => { void nextTick(revealSearch) })
 watch(() => props.selectedId, value => { if (value !== undefined) selected.value = value }, { immediate: true })
 function choose(id: string) { selected.value = id; emit('select', id) }
 const copyStatus = ref('')
@@ -40,7 +54,7 @@ async function copyRow() {
 </script>
 
 <template>
-  <section class="rich-table" aria-label="Table result" data-testid="rich-table">
+  <section ref="root" class="rich-table" aria-label="Table result" data-testid="rich-table">
     <h3 v-if="caption" class="figure-caption">{{ caption }}</h3>
     <div class="table-actions">
       <input v-model="query" type="search" aria-label="Filter rows" placeholder="Filter rows…">
@@ -55,7 +69,7 @@ async function copyRow() {
         <thead><tr><th v-for="(item, index) in table.columns" :key="item.id" :aria-sort="column === index ? ascending ? 'ascending' : 'descending' : 'none'">
           <button class="plain" :aria-label="`Sort by ${item.title}`" @click="sort(index)"><span>{{ item.title }}<span v-if="column === index"> {{ ascending ? '↑' : '↓' }}</span></span><small>{{ item.type }}</small></button>
         </th></tr></thead>
-        <tbody><tr v-for="row in visible" :key="row.id" :class="{ 'table-row-selected': selected === row.id }" tabindex="0" :aria-selected="selected === row.id" @click="choose(row.id)" @keydown.enter.prevent="choose(row.id)" @keydown.space.prevent="choose(row.id)">
+        <tbody><tr v-for="row in visible" :key="row.id" :data-table-row="row.id" :class="{ 'table-row-selected': selected === row.id }" tabindex="0" :aria-selected="selected === row.id" @click="choose(row.id)" @keydown.enter.prevent="choose(row.id)" @keydown.space.prevent="choose(row.id)">
           <td v-for="(value, index) in row.values" :key="index" :title="value.text">{{ value.text }}</td>
         </tr><tr v-if="!rows.length"><td :colspan="table.columns.length" class="table-empty">{{ query ? 'No matching rows' : 'This table is empty' }}</td></tr></tbody>
       </table>

@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import NotebookPlot from './NotebookPlot.vue'
 import { download, type RichCell, type LiveChart } from './rich'
-import { chartCSV, chartFigure, duration, progressNumber } from './telemetry'
-const props = defineProps<{ rich: RichCell; active: boolean; identity: string }>()
+import { chartCSV, chartFigure, duration, progressDuration, progressNumber, progressETA } from './telemetry'
+const props = defineProps<{ rich: RichCell; active: boolean; identity: string; showEta?: boolean }>()
 const current = computed(() => props.active && !props.rich.telemetry_stale)
 const timingHelp = computed(() => {
   const execution = `Cell execution: ${props.rich.elapsed_ms} ms`
@@ -29,7 +29,10 @@ const saveChart = (chart: LiveChart) => download(new Blob([chartCSV(chart)], { t
       <div class="runtime-heading"><h3>{{ item.description || 'Progress' }}</h3><span>{{ complete(item) ? 'Finished' : item.done || !current ? 'Stopped' : 'Running' }}</span></div>
       <progress v-if="item.total > 0" :value="Math.min(item.current, item.total)" :max="item.total" :aria-label="item.description || item.id" />
       <progress v-else-if="current && !item.done" :aria-label="item.description || item.id" />
-      <div class="runtime-counts"><span>{{ progressNumber(item.current) }}<template v-if="item.total > 0"> / {{ progressNumber(item.total) }} · {{ progressNumber(Math.min(item.current, item.total) / item.total * 100) }}%</template></span><span v-if="item.elapsed_ms !== '0'">{{ duration(item.elapsed_ms) }}</span></div>
+      <div class="runtime-counts">
+        <span>{{ progressNumber(item.current) }}<template v-if="item.total > 0"> / {{ progressNumber(item.total) }} · {{ progressNumber(Math.min(item.current, item.total) / item.total * 100) }}%</template></span>
+        <span v-if="item.elapsed_ms !== '0'">{{ progressDuration(item.elapsed_ms) }}<span v-if="showEta && progressETA(item, current) !== null" data-testid="progress-eta"> · ETA {{ progressDuration(progressETA(item, current)!) }}</span></span>
+      </div>
     </section>
     <section v-for="timer in rich.stopwatches" :key="timer.id" class="runtime-stopwatch" :aria-label="timer.id" data-testid="runtime-stopwatch" :data-channel="timer.id">
       <div class="runtime-heading"><h3>{{ timer.id }}</h3><span>{{ timer.done ? 'Finished' : current ? 'Running' : 'Stopped' }}</span></div><output :aria-label="`Stopwatch ${timer.id}`">{{ duration(timer.elapsed_ms) }}</output>

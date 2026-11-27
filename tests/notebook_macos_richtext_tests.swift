@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 private struct RichTextTestFailure: Error, CustomStringConvertible {
     let description: String
@@ -18,7 +19,9 @@ private struct NotebookMacOSRichTextTests {
             try testStyleOnlyFormatting()
             try testArbitraryAttributesAreSanitized()
             try testNativeStyleUndoRedo()
+            try testEditorsKeepSeparateUndoHistory()
             try testCachedTextMeasurements()
+            try testPreviewContentSizing()
             try testTypingStylesAndEditorGuards()
             try testLongPlainTextAndSplitAttributes()
             try testParagraphHeadingAtCaret()
@@ -186,6 +189,51 @@ private struct NotebookMacOSRichTextTests {
                     "format and undo must preserve source and selection")
     }
 
+    private static func testEditorsKeepSeparateUndoHistory() throws {
+        let fixture = try NativeEditorFixture(text: "first")
+        let first = fixture.view
+        let container = NSView(frame: first.frame)
+        fixture.window.contentView = container
+        container.addSubview(first)
+        fixture.window.makeFirstResponder(first)
+        first.setSelectedRange(NSRange(location: 0, length: first.string.utf16.count))
+        fixture.apply(.bold)
+        let firstFormatting = try RichTextCodec.encode(first.attributedString()).formatting
+        try require(!firstFormatting.isEmpty, "The first cell must have an undoable formatting edit")
+
+        try autoreleasepool {
+            let second = RichTextTextView(frame: first.frame)
+            second.isRichText = true
+            second.allowsUndo = true
+            second.textStorage?.setAttributedString(try RichTextCodec.decode(text: "second", formatting: ""))
+            container.addSubview(second)
+            fixture.window.makeFirstResponder(second)
+            second.undoManager?.groupsByEvent = false
+            second.undoManager?.beginUndoGrouping()
+            RichTextEditorTestHooks.applyHeading1(to: second)
+            second.undoManager?.endUndoGrouping()
+            fixture.window.makeFirstResponder(first)
+            first.undo(nil)
+            let firstUndone = try RichTextCodec.encode(first.attributedString())
+            let secondUnchanged = try RichTextCodec.encode(second.attributedString())
+            try require(firstUndone.formatting.isEmpty && secondUnchanged.formatting.contains("heading1"),
+                        "Undo must change only the focused rich-text cell")
+            first.redo(nil)
+            let redone = try RichTextCodec.encode(first.attributedString())
+            try require(redone.formatting == firstFormatting,
+                        "Redo must restore the focused cell's formatting")
+            // Loading another cell's snapshot must not erase this cell's history.
+            second.undoManager?.removeAllActions()
+            second.removeFromSuperview()
+        }
+        first.undo(nil)
+        let undoneAfterRemoval = try RichTextCodec.encode(first.attributedString())
+        try require(undoneAfterRemoval.formatting.isEmpty,
+                    "Undo must survive another cell's snapshot replacement and removal")
+        try require(fixture.window.undoManager?.canUndo != true && fixture.window.undoManager?.canRedo != true,
+                    "The window must not retain formatting operations for disposable rich-text cells")
+    }
+
     private static func testCachedTextMeasurements() throws {
         let fixture = try NativeEditorFixture(text: String(repeating: "A paragraph with enough words to wrap at a narrow width.\n", count: 7))
         let scroll = RichTextScrollView(frame: fixture.view.frame)
@@ -225,6 +273,61 @@ private struct NotebookMacOSRichTextTests {
         try require(scroll.textHeight(width: 500) == RichTextLayout.height(replacement.attributedString(), width: 500) &&
                     scroll.textHeight(width: 500) > 120,
                     "a replacement text storage must receive a fresh height cache")
+    }
+
+    @MainActor private static func testPreviewContentSizing() throws {
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func measure(_ text: String, width: CGFloat = 900, markdown: Bool = false,
+                     variables: [NotebookTextVariable] = []) -> CGFloat {
+            host.rootView = AnyView(RichTextPreview(text: text, formatting: "", variables: variables,
+                                                  markdown: markdown).frame(width: width))
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        let short = measure("Сохранённый baseline: 10 классов, 60 эпох.")
+        try require(short > 22 && short < 80, "short previews must fit one line without the editor's 120-point minimum: \(short)")
+        let paragraph = String(repeating: "Классификация CIFAR-10: обучение и результаты. ", count: 5)
+        let wide = measure(paragraph)
+        let narrow = measure(paragraph, width: 260)
+        try require(wide > short && wide < 120 && narrow > wide,
+                    "preview height must follow wrapping at the proposed width: \(wide), \(narrow)")
+        let longText = String(repeating: "A line of text\n", count: 60)
+        let long = measure(longText)
+        try require(long > 640, "automatic previews must include content beyond the editor's scrolling limit: \(long)")
+        let expanded = measure("**Baseline:** {{result}}", width: 260, markdown: true, variables: [
+            NotebookTextVariable(name: "result", value: paragraph, cellID: "1", stale: false)
+        ])
+        let collapsed = measure("**Baseline:** {{result}}", width: 260, markdown: true, variables: [
+            NotebookTextVariable(name: "result", value: "89.87%", cellID: "1", stale: false)
+        ])
+        try require(expanded > collapsed && collapsed < 80,
+                    "the same Markdown preview must grow and shrink when interpolated values change: \(expanded), \(collapsed)")
+        try require(measure("short") == short, "replacing long content must restore the compact height")
+        func findScroll(_ view: NSView) -> NSScrollView? {
+            (view as? RichTextScrollView) ?? view.subviews.lazy.compactMap { findScroll($0) }.first
+        }
+        guard let scroll = findScroll(host), let textView = scroll.documentView else {
+            throw RichTextTestFailure(description: "preview must host a native text view")
+        }
+        try require(textView.frame.height <= scroll.contentSize.height + 1,
+                    "shrinking a preview must remove blank space from its native scroll area: \(textView.frame.height), \(scroll.contentSize.height)")
+        host.rootView = AnyView(RichTextPreview(text: longText, formatting: "", variables: [])
+            .frame(width: 260, height: 80))
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        host.layoutSubtreeIfNeeded()
+        guard let fixedScroll = findScroll(host) else {
+            throw RichTextTestFailure(description: "fixed-height preview must host a scroll view")
+        }
+        try require(abs(fixedScroll.frame.height - 80) < 1 && (fixedScroll.documentView?.frame.height ?? 0) > 80,
+                    "an explicitly constrained preview must keep its viewport height and scroll long content")
     }
 
     private static func testTypingStylesAndEditorGuards() throws {
@@ -365,8 +468,21 @@ private struct NotebookMacOSRichTextTests {
         let template = "Total: {{ amount }}; {{greeting}}; {{missing}}; {{old}}; {{amount + 1}}"
         let source = try RichTextCodec.decode(text: template, formatting: "")
         let rendered = RichTextInterpolation.render(source, variables: variables)
-        try require(rendered.string == "Total: 42; Привет 👋\u{2028}Sputnik {{amount}}; [missing: unavailable]; [old: stale — 7]; [amount + 1: unavailable]",
+        try require(rendered.string == "Total: 42; Привет 👋\u{2028}Sputnik {{amount}}; [missing: unavailable]; [old: 7]\u{00a0}STALE\u{00a0}; [amount + 1: unavailable]",
                     "interpolation substitutes names once, preserves Unicode and flags missing/stale values; never evaluates expressions")
+        let staleRange = (rendered.string as NSString).range(of: "[old: 7]")
+        let badgeRange = (rendered.string as NSString).range(of: "STALE")
+        let valueAttrs = rendered.attributes(at: staleRange.location, effectiveRange: nil)
+        let badgeAttrs = rendered.attributes(at: badgeRange.location, effectiveRange: nil)
+        let valueFont = valueAttrs[.font] as? NSFont
+        let badgeFont = badgeAttrs[.font] as? NSFont
+        try require((valueAttrs[.foregroundColor] as? NSColor) == NotebookPalette.nativeAccent &&
+                    (valueAttrs[.backgroundColor] as? NSColor) == NotebookPalette.nativeAccent.withAlphaComponent(0.08),
+                    "stale values retain their placeholder names and existing text highlighting")
+        try require((badgeAttrs[.foregroundColor] as? NSColor) == NSColor.systemRed &&
+                    (badgeAttrs[.baselineOffset] as? CGFloat ?? 0) > 0 &&
+                    (badgeFont?.pointSize ?? 0) < (valueFont?.pointSize ?? 0),
+                    "STALE is a small red superscript badge")
         try require(source.string == template, "rendering never changes persisted placeholders")
         try require(RichTextInterpolation.matching(variables, query: " AMO ").map(\.name) == ["amount"],
                     "picker searches variable names case-insensitively")

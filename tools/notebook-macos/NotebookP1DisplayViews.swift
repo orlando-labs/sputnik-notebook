@@ -1,18 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct NotebookMetricValue {
-    let text: String
-    let number: Double?
-    static func make(_ source: String?, settings: NotebookP1Settings) -> Self {
-        guard let source, let number = Double(source), number.isFinite else { return Self(text: "Unavailable", number: nil) }
-        let scaled = settings.percentage == true ? number * 100 : number
-        guard scaled.isFinite else { return Self(text: "Out of range", number: number) }
-        let precision = max(0, min(12, settings.precision ?? 2))
-        let text = settings.percentage != true && Int64(source) != nil && settings.precision == nil ? source : scaled.formatted(.number.precision(.fractionLength(precision)))
-        return Self(text: text + (settings.percentage == true ? "%" : "") + (settings.unit.map { " \($0)" } ?? ""), number: number)
-    }
-}
 struct NotebookMetricView: View {
     @ObservedObject var model: NotebookModel
     let component: NotebookBoardComponent, tab: NotebookTab, cell: NotebookCell
@@ -79,6 +67,8 @@ struct NotebookLogEntry: Identifiable {
     }
 }
 struct NotebookLogView: View {
+    @ObservedObject var model: NotebookModel
+    let tab: NotebookTab
     let cell: NotebookCell
     var stale = false
     var height: CGFloat? = nil
@@ -87,6 +77,7 @@ struct NotebookLogView: View {
     var running = false
     @State private var query = ""
     @State private var stream = "all"
+    @State private var combined = false
     private var events: [NotebookLogEntry] {
         NotebookLogEntry.capture(output ?? cell.output).filter { (stream == "all" || $0.stream == stream) && (query.isEmpty || $0.text.localizedCaseInsensitiveContains(query)) }
     }
@@ -96,23 +87,33 @@ struct NotebookLogView: View {
             HStack {
                 TextField("Find in output…", text: $query).textFieldStyle(.roundedBorder)
                 Picker("Stream", selection: $stream) { Text("All").tag("all"); Text("stdout").tag("stdout"); Text("stderr").tag("stderr") }.labelsHidden().frame(width: 100)
+                Button(combined ? "Separate events" : "View as text") { combined.toggle() }.buttonStyle(.plain).font(.caption2).foregroundStyle(NotebookPalette.muted)
                 NotebookObjectMenu(title: "Log actions") {
                     Button("Copy filtered output") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(exported, forType: .string) }
                     Button("Save output…") { let panel = NSSavePanel(); panel.nameFieldStringValue = "output.log"; if panel.runModal() == .OK, let url = panel.url { try? exported.write(to: url, atomically: true, encoding: .utf8) } }
                 }
             }
-            ScrollView {
+            if combined {
+                NotebookResultText(text: NotebookOutput.displayText(events.map(\.text).joined()), matches: [], selectedMatch: 0, accessibilityLabel: "Combined cell output")
+                    .frame(height: height ?? 200)
+            } else {
+              ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(events.prefix(4096)) { event in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(event.id + 1) · \(event.stream)" + (event.file.map { " · \($0.contains("isputnik-cell-") ? sourceLabel : $0):\(event.line ?? 0)" } ?? "")).font(.caption2).foregroundStyle(NotebookPalette.muted)
-                            Text(String(event.text.prefix(65536))).font(.system(.caption, design: .monospaced)).foregroundStyle(event.stream == "stderr" ? NotebookPalette.error : NotebookPalette.ink).textSelection(.enabled)
+                            HStack {
+                                Text("\(event.id + 1) · \(event.stream)").font(.caption2).foregroundStyle(NotebookPalette.muted)
+                                Spacer(minLength: 12)
+                                NotebookOutputSourceLink(model: model, output: NotebookOutput(stream: event.stream, text: event.text, source_file: event.file, source_line: event.line), tab: tab)
+                            }
+                            Text(NotebookOutput.displayText(String(event.text.prefix(65536)))).font(.system(.caption, design: .monospaced)).foregroundStyle(event.stream == "stderr" ? NotebookPalette.error : NotebookPalette.ink).textSelection(.enabled)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if !cell.error.isEmpty && (query.isEmpty || cell.error.localizedCaseInsensitiveContains(query)) { Text(cell.error).font(.system(.caption, design: .monospaced)).foregroundStyle(NotebookPalette.error).textSelection(.enabled) }
                     if events.isEmpty && cell.error.isEmpty { Text("No matching output").foregroundStyle(NotebookPalette.muted) }
                 }
-            }.frame(height: height ?? 200)
+              }.frame(height: height ?? 200)
+            }
             Text((running ? "Live output · " : stale ? "Previous output · stale · " : "Committed output · ") + "\(events.count) events" + (events.count > 4096 ? " · display limited to 4,096" : ""))
                 .font(.caption2).foregroundStyle(NotebookPalette.muted)
         }

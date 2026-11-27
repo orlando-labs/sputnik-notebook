@@ -18,7 +18,7 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
                 try FileManager.default.copyItem(at: URL(fileURLWithPath: "tools/notebook-macos/Samples/Workstation.sputnikbook"), to: path)
                 let model = NotebookModel(workerExecutable: isolated ? option("--worker") : nil); active = model
                 try await run(model, project: path, isolated: isolated)
-                if !isolated { try await presetUITests(model); try await previews(model) }
+                if !isolated { try await presetUITests(model); try await previews(model); try await legendPreviews(model) }
                 await shutdown(model); active = nil
             }
             try pureTests()
@@ -55,6 +55,12 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         let saved = await withCheckedContinuation { c in model.saveComponent(renamed, board: board) { c.resume(returning: $0) } }
         try check(saved, model.error ?? "save preset")
         board = model.snapshot!.boards!.first!
+        var styledChart = board.allComponents.first { $0.kind == "live_chart" }!
+        styledChart.shadow = true
+        var chartSettings = styledChart.settings; chartSettings.chart_style = "graph_paper_amber"; styledChart.p1 = chartSettings
+        let styleSaved = await withCheckedContinuation { c in model.saveComponent(styledChart, board: board) { c.resume(returning: $0) } }
+        try check(styleSaved, model.error ?? "save live chart appearance")
+        board = model.snapshot!.boards!.first!
         let data = try Data(contentsOf: project.appendingPathComponent("project.json"))
         let before = try JSONSerialization.jsonObject(with: original) as! [String: Any], after = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         try check(before["inputs"] as! NSArray == after["inputs"] as! NSArray, "preset save leaves saved defaults unchanged")
@@ -87,6 +93,8 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         }
         let reopened = await withCheckedContinuation { c in model.open(url: project) { c.resume(returning: $0) } }
         try check(reopened && model.snapshot?.boards?.first?.allComponents.first(where: { $0.kind == "parameter_presets" })?.settings.presets?[1].title == "Fast renamed", "presets survive reopen")
+        try check(model.snapshot?.boards?.first?.allComponents.first(where: { $0.id == styledChart.id })?.settings.chart_style == "graph_paper_amber", "chart appearance survives native save and reopen")
+        try check(model.snapshot?.boards?.first?.allComponents.first(where: { $0.id == styledChart.id })?.shadow == true, "live chart shadow survives native save and reopen")
         try check(model.snapshot?.inputs?.first(where: { $0.id == "gain" })?.editingText == "1.0", "reopen restores defaults")
         let rerun = await perform(model, "run_all"); try check(rerun, "rerun preview")
     }
@@ -103,11 +111,124 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
                       NotebookChartSeriesSnapshot(settings: .init(id: "b", title: "B", stroke: "#87512c"), chart: .init(id: "b", points: [.init(x: 1, y: 8)], total_points: 1, replace_chart: true))]
         let scene = NotebookMultiSeriesScene.make(series, style: .init(title: "Series", xLabel: "X", yLabel: "Y", stroke: "#86505f"), size: CGSize(width: 640, height: 340))
         try check(scene?.layers.count == 2 && scene?.bounds[3] == 8, "multi-series uses one domain and separate layers")
+        let authored = NotebookLiveChartStyle(title: "Series", xLabel: "X", yLabel: "Y", stroke: "#86505f", yMin: 0, yMax: 100, xMin: 0, xMax: 15)
+        let partial = PlotAxisLimits(fields: ["0", "", "15", "100"])!
+        let partialScene = NotebookMultiSeriesScene.make(series, style: authored.applying(partial), size: CGSize(width: 640, height: 340))!
+        try check(partialScene.bounds == [0, 2, 15, 100], "multi-series automatic minimum includes every visible series")
+        let filteredScene = NotebookMultiSeriesScene.make([series[1]], style: authored.applying(partial), size: CGSize(width: 640, height: 340))!
+        try check(filteredScene.bounds == [0, 8, 15, 100], "automatic limits follow legend visibility while explicit limits stay fixed")
         let render = NotebookMultiSeriesRenderState()
         render.capture(series, style: .init(title: "Series", xLabel: "X", yLabel: "Y", stroke: "#86505f"), size: CGSize(width: 640, height: 340), scene: scene)
         guard let png = render.png(viewport: nil), let bitmap = NSBitmapImageRep(data: png) else { throw P1Failure(message: "multi-series PNG export failed") }
         try check(bitmap.pixelsWide == 1280 && bitmap.pixelsHigh > 680, "PNG export preserves canvas size and includes a series legend")
         if let output = option("--output") { try png.write(to: URL(fileURLWithPath: output).appendingPathComponent("multi-series-export.png")) }
+        try legendTests()
+    }
+
+    private static func classSeries() -> [NotebookChartSeriesSnapshot] {
+        let names = ["0 самолёт", "1 автомобиль", "2 птица", "3 кот", "4 олень", "5 собака", "6 лягушка", "7 лошадь", "8 корабль", "9 грузовик", "10 фон"]
+        let colors = ["#245b73", "#a7513f", "#46745b", "#9e7540", "#7656a3", "#cc6f91", "#168b93", "#b9a126", "#5b67b1", "#dd8230", "#444c56"]
+        return names.enumerated().map { index, name in
+            .init(settings: .init(id: "class-\(index)", title: name, stroke: colors[index]),
+                  chart: .init(id: "class-\(index)", points: [.init(x: 1, y: Double(index * 6 + 10)), .init(x: 2, y: Double(index * 6 + 20))], total_points: 2, replace_chart: true))
+        }
+    }
+    private static func legendTests() throws {
+        let series = classSeries(), style = NotebookLiveChartStyle(title: "Validation precision", xLabel: "Epoch", yLabel: "Precision / %", stroke: "#245b73", yMin: 0, yMax: 100)
+        let narrow = NotebookChartLegendLayout.measure(series, width: 252)
+        let wide = NotebookChartLegendLayout.measure(series, width: 612)
+        try check(narrow.frames.count == 11 && narrow.size.height > wide.size.height, "eleven legend entries wrap as chart width shrinks")
+        for width: CGFloat in [180, 252, 612] {
+            let layout = NotebookChartLegendLayout.measure(series, width: width)
+            try check(layout.frames.allSatisfy { $0.minX >= 0 && $0.maxX <= width && $0.minY >= 0 && $0.maxY <= layout.size.height }, "every legend label stays inside its responsive layout")
+            for i in layout.frames.indices {
+                for j in layout.frames.indices where i != j {
+                    try check(!layout.frames[i].intersects(layout.frames[j]), "legend entries do not overlap")
+                }
+            }
+        }
+        var long = series[0]
+        long = .init(settings: .init(id: "long", title: "Very long class label that must remain fully visible in a narrow exported chart", stroke: "#245b73"), chart: long.chart)
+        let wrapped = NotebookChartLegendLayout.measure([long], width: 140)
+        try check(wrapped.frames[0].height > 24 && wrapped.frames[0].width <= 140, "long legend titles wrap vertically without truncation")
+        try check(NotebookChartLegendLayout(sizes: [], width: 0).size.height == 0, "empty legends have no rows")
+        let render = NotebookMultiSeriesRenderState(), size = CGSize(width: 280, height: 300)
+        render.capture(series, style: style, size: size, scene: NotebookMultiSeriesScene.make(series, style: style, size: size))
+        guard let full = render.png(viewport: nil), let bitmap = NSBitmapImageRep(data: full) else { throw P1Failure(message: "eleven-series PNG export failed") }
+        try check(bitmap.pixelsWide == 560 && bitmap.pixelsHigh == Int((size.height + narrow.size.height + 16) * 2), "PNG reserves the full adaptive legend below the unchanged plot canvas")
+        let selected = [series[10]]
+        guard let filtered = render.png(viewport: PlotViewport([0, 0, 3, 100]), series: selected), let selectedBitmap = NSBitmapImageRep(data: filtered) else { throw P1Failure(message: "filtered PNG export failed") }
+        let selectedLegend = NotebookChartLegendLayout.measure(selected, width: 252)
+        try check(selectedBitmap.pixelsHigh == Int((size.height + selectedLegend.size.height + 16) * 2), "export uses the current visibility selection before a redraw capture")
+        try check(render.png(viewport: nil, series: []) == nil, "hiding every series cannot export an old captured chart")
+        // Unique magenta identifies a hidden curve and its marker/text in the
+        // actual output pixels, not only in the layout's metadata.
+        let hidden = NotebookChartSeriesSnapshot(settings: .init(id: "hidden", title: "Hidden magenta", stroke: "#ff00cc"), chart: series[0].chart)
+        render.capture([hidden] + selected, style: style, size: size, scene: nil)
+        guard let bytes = render.png(viewport: nil, series: selected), let pixels = NSBitmapImageRep(data: bytes) else { throw P1Failure(message: "selection export pixels missing") }
+        var magenta = 0, legendInk = 0
+        for y in 0..<pixels.pixelsHigh {
+            for x in 0..<pixels.pixelsWide {
+                guard let color = pixels.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if color.redComponent > 0.9 && color.greenComponent < 0.1 && color.blueComponent > 0.7 && color.blueComponent < 0.9 { magenta += 1 }
+                if y > Int(size.height * 2) && color.redComponent < 0.6 && color.greenComponent < 0.6 && color.blueComponent < 0.6 { legendInk += 1 }
+            }
+        }
+        try check(magenta == 0 && legendInk > 10, "saved pixels include the visible legend and exclude disabled series from both chart and legend")
+        for appearance in [NotebookLiveChartAppearance.graphPaperAmber, .graphPaperBlue] {
+            var paperStyle = style; paperStyle.appearance = appearance
+            let paperSize = CGSize(width: 640, height: 344)
+            guard let scene = NotebookMultiSeriesScene.make(series, style: paperStyle, size: paperSize) else { throw P1Failure(message: "graph paper scene missing") }
+            let grid = scene.paperGridLines(view: scene.initialViewport, frame: scene.plotFrame(view: scene.initialViewport, size: paperSize))
+            try check(scene.version == 2 && scene.paper?.tile != nil && scene.paper?.spacing == 8 && scene.typography?.size == 11, "live graph paper uses plot's versioned paper and typography")
+            try check(Set(grid.map(\.level)) == [1, 5, 10], "graph paper includes minor, half-step and major data-space grid lines")
+            render.capture(series, style: paperStyle, size: paperSize, scene: scene)
+            guard let png = render.png(viewport: nil, series: selected), let image = NSBitmapImageRep(data: png),
+                  let background = image.colorAt(x: 0, y: image.pixelsHigh - 1)?.usingColorSpace(.deviceRGB),
+                  let expected = PlotCommand.color(appearance.background)?.usingColorSpace(.deviceRGB) else { throw P1Failure(message: "graph paper export missing") }
+            try check(abs(background.redComponent - expected.redComponent) < 0.03 && abs(background.blueComponent - expected.blueComponent) < 0.03, "exported legend retains the selected paper background")
+            if let output = option("--output") { try png.write(to: URL(fileURLWithPath: output).appendingPathComponent("legend-\(appearance.rawValue).png")) }
+        }
+        if let output = option("--output") {
+            try full.write(to: URL(fileURLWithPath: output).appendingPathComponent("legend-11-export.png"))
+            try filtered.write(to: URL(fileURLWithPath: output).appendingPathComponent("legend-filtered-export.png"))
+        }
+    }
+
+    @MainActor private static func legendPreviews(_ model: NotebookModel) async throws {
+        guard var state = model.snapshot else { throw P1Failure(message: "legend preview model missing") }
+        let series = classSeries()
+        state.tabs[0].cells[0].charts = series.map(\.chart)
+        model.snapshot = state
+        var component = NotebookBoardComponent(id: "legend-preview", kind: "live_chart", title: "Validation precision · 11 классов", x_label: "Epoch", y_label: "Precision / %", y_min: 0, y_max: 100, p1: .init(series: series.map(\.settings)))
+        component.shadow = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 640), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }; window.makeKeyAndOrderFront(nil)
+        func canvases(_ view: NSView) -> [NotebookMultiSeriesCanvasView] {
+            (view as? NotebookMultiSeriesCanvasView).map { [$0] } ?? view.subviews.flatMap(canvases)
+        }
+        for stale in [false, true] {
+            let original = state.tabs[0]
+            let tab = NotebookTab(id: original.id, kind: original.kind, title: original.title, modified: original.modified,
+                environment_stale: stale, auto_import: original.auto_import, status: original.status,
+                environment_error: original.environment_error, environment_output: original.environment_output,
+                selected_cell: original.selected_cell, cells: original.cells)
+            var heights: [CGFloat] = []
+            for width: CGFloat in [680, 340] {
+                window.setContentSize(CGSize(width: width, height: 720))
+                let host = NSHostingView(rootView: NotebookBoardRowLayout(height: 440) {
+                    NotebookMultiSeriesView(model: model, component: component, tab: tab, height: 404, sourceCell: tab.cells[0])
+                        .padding(18).layoutValue(key: BoardGrowsForChartContent.self, value: true)
+                }.padding(20).frame(width: width).background(.white).environment(\.colorScheme, .light))
+                window.contentView = host
+                try await Task.sleep(nanoseconds: 150_000_000); host.layoutSubtreeIfNeeded()
+                let height = host.fittingSize.height; heights.append(height)
+                window.setContentSize(CGSize(width: width, height: height)); host.layoutSubtreeIfNeeded()
+                try check(abs((canvases(host).first?.bounds.height ?? 0) - 344) < 1, "legend wrapping and stale diagnostics keep the plot canvas height unchanged")
+                try snapshot(host, name: "legend-ui-\(Int(width))\(stale ? "-stale" : "").png")
+            }
+            try check(heights[1] > heights[0], "a narrow legend grows the board row instead of shrinking the plot")
+        }
     }
     @MainActor private static func presetUITests(_ model: NotebookModel) async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 360), styleMask: [.titled, .closable], backing: .buffered, defer: false)

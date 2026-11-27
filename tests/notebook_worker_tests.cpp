@@ -139,6 +139,7 @@ static void presentation_tests() {
   cell.displays.push_back({"image/png", png(33, 64, 48), "b) caption", 64, 48});
   cell.displays[0].plot_scene = "{\"version\":1,\"bounds\":[0,0,1,1]}";
   cell.displays[0].id = "figure";
+  cell.displays[0].shadow = true;
   cell.displays.push_back({"application/vnd.sputnik.table+json",
       "{\"columns\":[{\"id\":\"0\",\"title\":\"A\",\"type\":\"null\"}],\"rows\":[],\"total_rows\":0,\"truncated\":false}",
       "Published table", 0, 0, "", "rows"});
@@ -151,6 +152,7 @@ static void presentation_tests() {
   const auto bytes = encode_presentation(original);
   const auto decoded = decode_presentation(bytes);
   require(encode_presentation(decoded) == bytes, "all inert presentation fields round trip losslessly");
+  require(decoded.cells[0].displays[0].shadow && !decoded.cells[0].displays[1].shadow, "per-figure shadow survives transport");
   require(decoded.executing_cell == cell.id, "executing cell preserves its full 64-bit identity");
   auto timed = original;
   timed.cells[0].elapsed_ms = 1234; timed.cells[0].timing_running = true;
@@ -163,7 +165,10 @@ static void presentation_tests() {
   require(timed_copy.cells[0].elapsed_ms == 1234 && timed_copy.cells[0].environment_rebuild_ms == 3000 && timed_copy.cells[0].timing_running &&
           timed_copy.cells[0].stopwatches[0].elapsed_ms == 456 && !timed_copy.cells[0].stopwatches[0].done,
           "cell timing and running Stopwatch channels survive worker transport");
-  auto module_previous = bytes.substr(0, bytes.size() - original.cells.size() * 24);
+  auto export_previous = bytes.substr(0, bytes.size() - original.cells[0].displays.size() * 8);
+  export_previous.replace(8, std::string("sputnik.notebook.presentation.v19").size(), "sputnik.notebook.presentation.v18");
+  require(!decode_presentation(export_previous).cells[0].displays[0].shadow, "v18 results default to no shadow");
+  auto module_previous = export_previous.substr(0, export_previous.size() - original.cells.size() * 24);
   module_previous.replace(8, std::string("sputnik.notebook.presentation.v18").size(), "sputnik.notebook.presentation.v17");
   require(decode_presentation(module_previous).cells[0].exports.empty(), "v17 results remain readable without exports");
   auto preparation_previous = module_previous.substr(0, module_previous.size() - 8);
@@ -261,12 +266,12 @@ static void presentation_tests() {
   invalid_count.replace(invalid_count.size() - 8, 8, std::string(8, '\xff'));
   rejects([&] { decode_presentation(invalid_count); }, "invalid collection count before allocation");
   // Header is one length-prefixed string; next field is a canonical Bool.
-  malformed = bytes; malformed[8 + std::string("sputnik.notebook.presentation.v18").size() + 7] = 2;
+  malformed = bytes; malformed[8 + std::string("sputnik.notebook.presentation.v19").size() + 7] = 2;
   rejects([&] { decode_presentation(malformed); }, "invalid presentation bool");
   const Message begin{Kind::SnapshotBegin, 11, 12,
-      {"sputnik.notebook.presentation.v18", std::to_string(bytes.size())}};
+      {"sputnik.notebook.presentation.v19", std::to_string(bytes.size())}};
   const Message chunk{Kind::SnapshotChunk, 11, 12, {"0", bytes.substr(0, kPresentationChunkBytes)}};
-  const Message end{Kind::Result, 11, 12, {"sputnik.notebook.presentation.v18"}};
+  const Message end{Kind::Result, 11, 12, {"sputnik.notebook.presentation.v19"}};
   PresentationAssembler incomplete(11, 12);
   require(!incomplete.accept(begin) && !incomplete.accept(chunk), "partial snapshot stays unpublished");
   rejects([&] { incomplete.accept(end); }, "premature Result");
@@ -381,7 +386,7 @@ static void output_capture_tests() {
     capture.finish();
     require(first->closed() && second->closed(), "all attempts' sinks close, including superseded ones");
     require(!first->write_str("late").ok, "closed runs reject writes through retained old writers");
-    require(session.cells[0].output_events.size() == 2 && session.cells[0].output_events[0].text == "latest",
+    require(session.cells[0].output_events.size() == 1 && session.cells[0].output_events[0].text == "latest\n",
             "latest attempt replaces earlier output");
     capture.finish(); // Idempotent; does not clear the already published text.
   }
@@ -427,6 +432,13 @@ static void process_tests(const std::string &worker, const std::string &fixture)
   require(evaluated.cells.at(0).ok && evaluated.cells.at(0).result == "42", "normal result crosses IPC");
   require(evaluated.cells[0].locals.size() == 1 && evaluated.cells[0].locals[0].name == "answer" &&
           evaluated.cells[0].locals[0].text_value == "42", "locals and interpolation values cross IPC");
+  process.send(Kind::Source, {cell, "print(\"CIFAR-10\")\n", "1"}); finish(process);
+  process.send(Kind::Run, {cell, "1"}); reply(process, Kind::Started);
+  const auto printed = finish(process);
+  require(printed.cells[0].ok && printed.cells[0].output.size() == 1 &&
+          printed.cells[0].output[0].stream == "stdout" &&
+          printed.cells[0].output[0].text == "CIFAR-10\n",
+          "one print crosses worker IPC as one complete output event");
   process.send(Kind::Source, {cell, "metrics = {:loss: [0.2, 0.1], :device: \"mps\"}\nmetrics\n", "1"});
   finish(process);
   process.send(Kind::Run, {cell, "1"}); reply(process, Kind::Started);
@@ -585,6 +597,31 @@ static void process_tests(const std::string &worker, const std::string &fixture)
   rejects([&] { process.poll_exit(); }, "lost ownership is not a successful termination confirmation");
   require(!process.request_force_stop(process.generation()), "relinquished PID is invalidated");
   fs::remove_all(root);
+}
+
+static void null_coalescing_process_tests(const std::string &worker) {
+  char pattern[] = "/tmp/sputnik-worker-coalescing-XXXXXX";
+  const char *directory = mkdtemp(pattern);
+  require(directory, "temporary coalescing project");
+  auto document = make_project_document("Null coalescing");
+  document.sheets[0].cells.resize(1);
+  document.sheets[0].cells[0].source =
+      "a = false ?? (1 // 0)\nb = false or 42\nc = null ?? 43\n"
+      "[a, b, c]\n";
+  const auto project = create_project(fs::path(directory) / "test.sputnikbook", document);
+  Process process;
+  process.start(worker);
+  reply(process, Kind::Ready);
+  process.send(Kind::Load, {project.directory.string(), ""});
+  finish(process);
+  process.send(Kind::Run, {std::to_string(document.sheets[0].cells[0].id), "1"});
+  reply(process, Kind::Started);
+  const auto result = finish(process);
+  require(result.cells.at(0).ok && result.cells.at(0).result == "[false, 42, 43]",
+          "real worker preserves false for ?? and applies distinct or/null defaults");
+  require(process.request_force_stop(process.generation()), "stop coalescing worker");
+  exited(process);
+  fs::remove_all(directory);
 }
 static void external_process_cleanup_tests(const std::string &worker) {
   char pattern[] = "/tmp/sputnik-worker-children-XXXXXX";
@@ -836,6 +873,7 @@ int main(int argc, char **argv) {
   chart_presentation_tests();
   output_capture_tests();
   process_tests(fs::absolute(argv[1]), fs::absolute(argv[0]));
+  null_coalescing_process_tests(fs::absolute(argv[1]));
   external_process_cleanup_tests(fs::absolute(argv[1]));
   environment_process_tests(fs::absolute(argv[1]));
   foreign_environment_process_tests(fs::absolute(argv[1]));

@@ -1,4 +1,5 @@
 #include "runtime/sputnik_ext.h"
+#include "notebook/core/search.h"
 #include "notebook/core/worker/process.h"
 #include "notebook/core/worker/presentation.h"
 #include <filesystem>
@@ -69,7 +70,12 @@ static std::string summary(const Presentation &p) {
       if (!first_output) out += ',';
       first_output = false;
       out += "{\"stream\":" + quote(e.stream) + ",\"text\":" + quote(e.text) +
-          ",\"order\":" + quote(std::to_string(e.order)) + '}';
+          ",\"order\":" + quote(std::to_string(e.order));
+      if (e.source.present) {
+        out += ",\"source_file\":" + quote(e.source.file) +
+            ",\"source_line\":" + std::to_string(e.source.line);
+      }
+      out += '}';
     }
     out += "],\"progress\":[";
     bool first_progress = true;
@@ -232,6 +238,7 @@ static bool rich_mime(const std::string &mime) {
 static std::string figure_json(const sputnik::runtime::NotebookDisplay &d) {
   return "{\"id\":" + quote(d.id) + ",\"mime\":" + quote(d.mime) + ",\"caption\":" + quote(d.caption) +
     ",\"width\":" + std::to_string(d.width) + ",\"height\":" + std::to_string(d.height) +
+    ",\"shadow\":" + (d.shadow ? "true" : "false") +
     ",\"data\":" + quote(d.mime == "application/vnd.sputnik.table+json" ? d.bytes : media_base64(d.bytes)) +
     ",\"plot_scene\":" + quote(d.plot_scene) + '}';
 }
@@ -571,6 +578,54 @@ extern "C" SputnikStatus nb_core_worker_pid(SputnikCtx *cx, SputnikValue self, c
 extern "C" void nb_core_worker_free(SputnikCtx *, void *ptr) { delete static_cast<HostWorker *>(ptr); }
 extern "C" SputnikStatus nb_core_pid(SputnikCtx *cx, const SputnikValue *, size_t, SputnikValue *out) {
   *out = sputnik_make_int(cx, ::getpid()); return SPUTNIK_OK;
+}
+namespace {
+std::mutex search_mutex;
+std::map<std::string, std::shared_ptr<SputnikNotebookSearchControl>> searches;
+std::map<std::string, std::chrono::steady_clock::time_point> cancelled_searches;
+void prune_searches() {
+  const auto cutoff = std::chrono::steady_clock::now() - std::chrono::seconds(30);
+  for (auto i = cancelled_searches.begin(); i != cancelled_searches.end();) {
+    if (i->second < cutoff) i = cancelled_searches.erase(i); else ++i;
+  }
+  while (cancelled_searches.size() > 1024) cancelled_searches.erase(cancelled_searches.begin());
+}
+struct SearchRegistration {
+  std::string key;
+  std::shared_ptr<SputnikNotebookSearchControl> control;
+  explicit SearchRegistration(std::string value) : key(std::move(value)), control(sputnik_notebook_search_control_create(), sputnik_notebook_search_control_destroy) {
+    if (!control) throw std::bad_alloc();
+    std::lock_guard<std::mutex> lock(search_mutex); prune_searches();
+    if (searches.count(key)) throw ProtocolError("Search request is already active");
+    if (cancelled_searches.count(key)) sputnik_notebook_search_cancel(control.get());
+    searches[key] = control;
+  }
+  ~SearchRegistration() { std::lock_guard<std::mutex> lock(search_mutex); searches.erase(key); }
+};
+}
+extern "C" SputnikStatus nb_core_search(SputnikCtx *cx, const SputnikValue *args, size_t argc, SputnikValue *out) {
+  try {
+    if (argc != 2) throw ProtocolError("Expected search JSON and control key");
+    SearchRegistration registration(str(cx, args[1]));
+    char *error = nullptr;
+    char *result = sputnik_notebook_search(str(cx, args[0]).c_str(), registration.control.get(), &error);
+    std::unique_ptr<char, decltype(&std::free)> owned(result, std::free), failure(error, std::free);
+    if (!result) throw ProtocolError(error ? error : "Search failed");
+    *out = sputnik_make_str(cx, result, std::strlen(result)); return SPUTNIK_OK;
+  } catch (const std::exception &e) { return sputnik_fault(cx, "ValueError", e.what()); }
+}
+extern "C" SputnikStatus nb_core_cancel_search(SputnikCtx *cx, const SputnikValue *args, size_t argc, SputnikValue *out) {
+  try {
+    if (argc != 1) throw ProtocolError("Expected search control key");
+    const auto key = str(cx, args[0]);
+    std::lock_guard<std::mutex> lock(search_mutex); prune_searches();
+    // Remember cancellation before registration too: aborting an HTTP request
+    // can overtake its queued IPC search. Tombstones have a bounded lifetime.
+    cancelled_searches[key] = std::chrono::steady_clock::now();
+    auto i = searches.find(key);
+    if (i != searches.end()) sputnik_notebook_search_cancel(i->second.get());
+    *out = sputnik_make_bool(cx, true); return SPUTNIK_OK;
+  } catch (const std::exception &e) { return sputnik_fault(cx, "ValueError", e.what()); }
 }
 
 extern "C" SputnikStatus nb_core_environment(SputnikCtx *cx, const SputnikValue *args, size_t argc, SputnikValue *out) {

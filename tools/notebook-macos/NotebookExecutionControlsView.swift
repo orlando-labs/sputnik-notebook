@@ -67,6 +67,9 @@ struct NotebookActionButtonView: View {
                 Label(result.ok ? "Success" : "Error", systemImage: result.ok ? "checkmark.circle" : "exclamationmark.circle").font(.caption)
                 if model.actionIsStale(board: board, component: component) { Label("Arguments or module changed · previous run", systemImage: "clock").font(.caption).foregroundStyle(NotebookPalette.sputnik) }
                 Text(result.ok ? result.result : result.error).font(.system(.caption, design: .monospaced)).foregroundStyle(result.ok ? NotebookPalette.ink : NotebookPalette.error).lineLimit(8).textSelection(.enabled)
+                if !result.ok, let tab = model.controller(for: board) {
+                    NotebookGrantRecoveryButton(model: model, tab: tab, message: result.error)
+                }
             }
         }
     }

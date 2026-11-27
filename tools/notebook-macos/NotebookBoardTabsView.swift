@@ -5,6 +5,7 @@ import SwiftUI
 struct NotebookBoardTabsView: View {
     let component: NotebookBoardComponent
     var height: Double? = nil
+    var revealPanel: String? = nil
     let content: (NotebookBoardPanel) -> AnyView
     @State private var selectedPanel: String?
     private let tabBarHeight: Double = 44
@@ -32,6 +33,8 @@ struct NotebookBoardTabsView: View {
                     .allowsHitTesting(false)
             }
             .accessibilityIdentifier("board-tabs-\(component.id)")
+            .onAppear { if let revealPanel { selectedPanel = revealPanel } }
+            .onChange(of: revealPanel) { if let revealPanel { selectedPanel = revealPanel } }
     }
 
     private var tabBar: some View {

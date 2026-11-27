@@ -179,7 +179,12 @@ private struct NotebookRunSnapshotView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let note = record.provenanceNote { Text(note).foregroundStyle(NotebookPalette.sputnik) }
-                    if let failure = record.failure { Text(failure).foregroundStyle(NotebookPalette.error) }
+                    if let failure = record.failure {
+                        Text(failure).foregroundStyle(NotebookPalette.error)
+                        if let tab = model.snapshot?.tabs.first(where: { $0.id == record.tab }) {
+                            NotebookGrantRecoveryButton(model: model, tab: tab, message: failure)
+                        }
+                    }
                     if record.omitted { Text("Some large media outputs were omitted from this snapshot to respect the 16 MiB media budget.").foregroundStyle(NotebookPalette.sputnik) }
                     DisclosureGroup("Sources and environment") {
                         Text("Source SHA-256: \(record.sourceHash)").font(.caption).textSelection(.enabled)
@@ -205,7 +210,12 @@ private struct NotebookRunSnapshotView: View {
                                 if let elapsed = cell.elapsed {
                                     NotebookCellTimingLabel(timing: NotebookElapsed(milliseconds: elapsed, running: false, environmentRebuildMilliseconds: cell.environmentRebuildMilliseconds))
                                 }
-                                if !cell.error.isEmpty { Text(cell.error).foregroundStyle(NotebookPalette.error) }
+                                if !cell.error.isEmpty {
+                                    Text(cell.error).foregroundStyle(NotebookPalette.error)
+                                    if let tab = model.snapshot?.tabs.first(where: { $0.id == record.tab }) {
+                                        NotebookGrantRecoveryButton(model: model, tab: tab, message: cell.error)
+                                    }
+                                }
                                 Text(cell.pretty ?? cell.result).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                                 ForEach(Array(cell.displays.enumerated()), id: \.offset) { i, panel in media(panel, key: cell.id + ":" + String(i)) }
                                 if !cell.log.isEmpty { DisclosureGroup("Output") { Text(cell.log).font(.system(.caption, design: .monospaced)).textSelection(.enabled) } }

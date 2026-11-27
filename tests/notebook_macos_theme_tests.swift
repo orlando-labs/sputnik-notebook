@@ -91,12 +91,12 @@ private enum NotebookMacOSThemeTests {
         for (color, light, dark) in [
             (NotebookPalette.nativeSidebar, UInt32(0xdad1d2), UInt32(0x35313c)),
             (NotebookPalette.nativeSurface, UInt32(0xedede6), UInt32(0x22222c)),
-            (NotebookPalette.nativeEditor, UInt32(0xf7f7f2), UInt32(0x22222c))
+            (NotebookPalette.nativeEditor, UInt32(0xfafaf6), UInt32(0x2c2c37))
         ] {
             require(resolved(color, in: NotebookTheme.light.appearance) == NotebookPalette.native(light),
-                    "Default light surfaces must remain unchanged")
+                    "Default light surfaces must match the palette")
             require(resolved(color, in: NotebookTheme.dark.appearance) == NotebookPalette.native(dark),
-                    "Default dark surfaces must remain unchanged")
+                    "Default dark surfaces must match the palette")
         }
         transient.colorPreset = .espresso
         require(NotebookPreferences(defaults: nil).colorPreset == .sputnik,

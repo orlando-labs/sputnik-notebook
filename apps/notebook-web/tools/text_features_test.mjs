@@ -39,8 +39,79 @@ try {
   ]
   for (const source of snippets) { const tokens = sputnikTokens(source); assert.equal(tokens.map(token => token.text).join(''), source); assert(tokens.every(token => token.end > token.start)) }
   const kind = (source, text) => sputnikTokens(source).find(token => token.text === text)?.kind
+  assert.equal(kind('x??42', '??'), 'operator')
+  assert.equal(kind('ready? ?? false', '??'), 'operator')
+  for (const [source, expected] of [
+    ['notebook.show(p, id:, caption: "Loss", live: true, throttle_ms: 600)', ['id', 'caption', 'live', 'throttle_ms']],
+    ['def show_figure(p, caption: "", live: false):', ['caption', 'live']],
+    ['outer(inner(live: true), caption: "Loss")', ['live', 'caption']],
+    ['show(\n  # Previous plots\n  live: true,\n  id:\n)', ['live', 'id']],
+    ['show(next: 1, then: 2)', ['next', 'then']],
+    ['show(style::amber)', ['style']],
+    ['show(метка: "😀", π: 1)', ['метка', 'π']],
+    ['show(live:', ['live']],
+    ['show(options: {live: true}, data: items[start:finish], id:)', ['options', 'live', 'data', 'id']],
+    ['{sample_count:, train_count:, val_count:, test_count:, device: cfg[:device], quick: cfg[:quick]}', ['sample_count', 'train_count', 'val_count', 'test_count', 'device', 'quick']],
+    ['{outer: {inner: 1}, rows: [{count: 2}], total:}', ['outer', 'inner', 'rows', 'count', 'total']],
+    ['{\n  # Map keys\n  метка: "😀",\n  π: 1\n}', ['метка', 'π']],
+    ['{ready?: true, save!: false, spaced : 1}', ['ready?', 'save!', 'spaced']],
+    ['show(ready?: true, spaced : 1)', ['ready?', 'spaced']],
+    ['{"key": value, :explicit: :symbol, count: local_value}', ['count']],
+    ['if ready:\n  show(:live, "caption: live:") # live: true', []],
+    ['items.each |item|:\n  if item:\n    print(item)', []],
+    ['show((if ready:\n  value))', []],
+  ]) {
+    const tokens = sputnikTokens(source), labels = tokens.filter(token => token.kind === 'argumentLabel')
+    assert.deepEqual(labels.map(token => token.text), expected, source)
+    assert.equal(tokens.map(token => token.text).join(''), source)
+    assert(labels.every(token => source.slice(token.start, token.end) === token.text))
+  }
+  for (const [source, expected] of [
+    [':amber', [':amber']],
+    ['style = :amber\nmode = :reflect', [':amber', ':reflect']],
+    ['cfg[:device]\ncfg[?:classes]', [':device', ':classes']],
+    ['show(style: :amber, mode::reflect, id:)', [':amber', ':reflect']],
+    ['[:then, :next, :ready?, :save!, :Baseline]', [':then', ':next', ':ready?', ':save!', ':Baseline']],
+    ['{:key: :value, mode: :reflect}', [':key', ':value', ':reflect']],
+    ['message = "😀"\n[:метка, :π]', [':метка', ':π']],
+    ['return :ok\nnext :skipped\nbreak :cancelled', [':ok', ':skipped', ':cancelled']],
+    [':ok then next :skipped', [':ok', ':skipped']],
+    ['case :kind\nwhen :known:\n  :result', [':kind', ':known', ':result']],
+    ['value = 1; :ok', [':ok']],
+    ['if ready:run()\nelse:wait()\nitems.each |item|:work(item)', []],
+    ['items[start:finish]\nshow(mode:reflect, id:)\n{key:value}', []],
+    ['text = "literal :amber"\n# :reflect\n:device', [':device']],
+  ]) {
+    const tokens = sputnikTokens(source), symbols = tokens.filter(token => token.kind === 'symbol')
+    assert.deepEqual(symbols.map(token => token.text), expected, source)
+    assert.equal(tokens.map(token => token.text).join(''), source)
+    assert(symbols.every(token => source.slice(token.start, token.end) === token.text))
+  }
+  assert.equal(kind(':ok then next :skipped', 'then'), 'keyword')
+  for (const [source, expected] of [
+    ['show_train_plots(channel, curve_plot(points))', ['show_train_plots', 'curve_plot']],
+    ['torch.tensor(values).to(device: :cpu).sum()', ['tensor', 'to', 'sum']],
+    ['model.train!\nloss.backward!\noptimizer.step!', ['train!', 'backward!', 'step!']],
+    ['check(ready?(x), save!())', ['check', 'ready?', 'save!']],
+    ['items.map |item|: normalize(item)\nitems.each:\n  process(_1)', ['map', 'normalize', 'each', 'process']],
+    ['obj.next() then obj.then()\nobj.get(:key)\nobj.Set(value)', ['next', 'then', 'get', 'Set']],
+    ['callback.?.(42)\nobj.factory.()\nobj.?.predict(x)', ['callback', 'factory', 'predict']],
+    ['fit \t (x)\ntrain(', ['fit', 'train']],
+    ['f\n(value)', []],
+    ['def fit(x):\n  model.predict(x)\ndef self.run(): null\ndef Model.train!(): null', ['predict']],
+    ['handler = &fit\nmethod = &Model#predict\nother = &Namespace.run\nfit = 42', []],
+    ['show(callback:, style: :fit, caption: "train()") # predict()', ['show']],
+    ['model.parameters\nitems.count\noptions[:method]\nmodel = Model()', []],
+    ['message = "😀"\nвычислить(π)\nмодель.обучить!()', ['вычислить', 'обучить!']],
+  ]) {
+    const tokens = sputnikTokens(source), calls = tokens.filter(token => token.kind === 'functionCall')
+    assert.deepEqual(calls.map(token => token.text), expected, source)
+    assert.equal(tokens.map(token => token.text).join(''), source)
+    assert(calls.every(token => source.slice(token.start, token.end) === token.text))
+  }
+  assert.equal(kind('model.train! then finish()', 'then'), 'keyword')
   assert.equal(kind('π = 0x2A', '0x2A'), 'number'); assert.equal(kind('Жар = true', 'Жар'), 'className')
-  assert.equal(kind('x = 1 then 2', 'then'), 'keyword'); assert.equal(kind('object.then()', 'then'), 'identifier')
+  assert.equal(kind('x = 1 then 2', 'then'), 'keyword'); assert.equal(kind('object.then()', 'then'), 'functionCall')
   assert.equal(kind('next 42', 'next'), 'keyword'); assert.equal(kind('next = 42', 'next'), 'identifier')
   assert.equal(kind('worker#run # comment', '# comment'), 'comment'); assert.equal(kind('worker#run', '#'), 'operator')
   assert.equal(kind('native def read() from "read" blocking', 'blocking'), 'keyword')

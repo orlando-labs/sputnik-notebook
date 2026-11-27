@@ -3,6 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { api, APIError } from './api'
 import { newId } from './notebook'
 import type { PackageCatalog } from './package-components'
+import { latestPackageUpdate, type PackageRelease } from './package-updates'
 const props = defineProps<{ projectId: string; accountId: string; recommendations: PackageCatalog['recommendations'] }>()
 const emit = defineEmits<{ changed: []; opened: []; permissions: [grants: string[]] }>()
 interface Job { id: string; action: string; state: string; message: string }
@@ -11,11 +12,15 @@ interface Status { can_manage: boolean; native_allowed: boolean; package_scopes?
 interface InstallOption { name: string; type: string; description: string; env: string; choices?: string[] }
 interface Build { variant: string; size?: number; native_mode?: string; shared_installed?: boolean; runtime_grants?: string[] | null; install_options?: InstallOption[]; target: { os?: string; arch?: string }; host_selection: { compatible: boolean; reason: string; allow_native: boolean; build_from_source: boolean } }
 interface Command { command_id: string; action: string; name: string; version: string; variant: string; scope?: 'shared' | 'local'; allow_native: boolean; build_from_source: boolean; allow_native_large: boolean; install_options?: { name: string; value: string }[] }
+type PackageUpdate = { state: 'checking' | 'current' } | { state: 'available'; version: string } | { state: 'failed'; message: string }
 const base = `/api/projects/${encodeURIComponent(props.projectId)}/dependencies`
 const key = `sputnik.packages.pending.v1:${props.accountId}:${props.projectId}`
 const dialog = ref<HTMLDialogElement>(), status = ref<Status | null>(null), busy = ref(false), error = ref('')
 const versionPicker = ref<HTMLSelectElement>()
-const name = ref(''), version = ref(''), variant = ref(''), releases = ref<{ version: string; yanked: boolean; shared_installed?: boolean }[]>([]), builds = ref<Build[]>([])
+const name = ref(''), version = ref(''), variant = ref(''), releases = ref<PackageRelease[]>([]), builds = ref<Build[]>([])
+const updates = ref<Record<string, PackageUpdate>>({})
+const packageID = (item: Package) => `${item.name}@${item.version}/${item.variant || ''}`
+const installed = (item: Package) => status.value?.packages.some(value => packageID(value) === packageID(item) && !value.missing)
 const scope = ref<'shared' | 'local'>('shared')
 const installValues = ref<Record<string, string>>({})
 const native = ref(false), build = ref(false), large = ref(false), pending = ref<Command | null>(null), unknown = ref(false)
@@ -44,6 +49,8 @@ async function refresh() {
   try {
     const previous = status.value
     status.value = await api<Status>(base)
+    const ids = new Set(status.value.packages.filter(item => !item.missing).map(packageID))
+    updates.value = Object.fromEntries(Object.entries(updates.value).filter(([id]) => ids.has(id)))
     if (previous && status.value.jobs.some(job => ['succeeded', 'failed', 'interrupted'].includes(job.state) &&
       !previous.jobs.some(old => old.id === job.id && old.state === job.state))) emit('changed')
     if (pending.value) {
@@ -60,13 +67,36 @@ async function act(action: () => Promise<void>) {
   try { await action() } catch (cause) { error.value = cause instanceof Error ? cause.message : 'The package request failed.' }
   finally { busy.value = false }
 }
-function lookup(packageToRestore?: Package) { void act(async () => {
+function checkUpdates(item: Package) { void act(async () => {
+  if (!installed(item)) return
+  const id = packageID(item)
+  updates.value[id] = { state: 'checking' }
+  try {
+    const result = await api<{ versions: PackageRelease[] }>(`${base}/catalog?name=${encodeURIComponent(item.name)}`)
+    if (disposed || !installed(item)) return
+    const version = latestPackageUpdate(result.versions, item.version)
+    updates.value[id] = version ? { state: 'available', version } : { state: 'current' }
+  } catch (cause) {
+    if (!disposed && installed(item)) updates.value[id] = { state: 'failed', message: cause instanceof Error ? cause.message : 'Could not check for updates.' }
+  }
+}) }
+function prepareUpdate(item: Package) {
+  const update = updates.value[packageID(item)]
+  if (busy.value || update?.state !== 'available' || !installed(item)) return
+  scope.value = item.scope || 'shared'
+  lookup(item, update.version)
+}
+function lookup(packageToRestore?: Package, updateVersion?: string) { void act(async () => {
   if (packageToRestore) name.value = packageToRestore.name
   releases.value = []; builds.value = []; version.value = ''; variant.value = ''
   const result = await api<{ versions: typeof releases.value }>(`${base}/catalog?name=${encodeURIComponent(name.value.trim())}`)
   releases.value = result.versions
   const available = releases.value.filter(release => !release.yanked)
-  version.value = available.find(release => release.version === packageToRestore?.version)?.version || available[0]?.version || ''
+  if (updateVersion && !available.some(release => release.version === updateVersion)) {
+    if (packageToRestore) delete updates.value[packageID(packageToRestore)]
+    throw new Error('This update is no longer available. Check for updates again.')
+  }
+  version.value = updateVersion || available.find(release => release.version === packageToRestore?.version)?.version || available[0]?.version || ''
   if (!version.value) throw new Error('No available releases in this registry.')
   await loadBuilds()
 }).then(async () => {
@@ -78,7 +108,9 @@ function lookup(packageToRestore?: Package) { void act(async () => {
 async function loadBuilds() {
   builds.value = []; variant.value = ''; native.value = false; build.value = false; large.value = false
   if (!version.value) return
-  const result = await api<{ recommended_variant: string | null; artifacts: Build[] }>(`${base}/catalog?name=${encodeURIComponent(name.value.trim())}&version=${encodeURIComponent(version.value)}`)
+  const result = await api<{ version?: string; yanked?: boolean; recommended_variant: string | null; artifacts: Build[] }>(`${base}/catalog?name=${encodeURIComponent(name.value.trim())}&version=${encodeURIComponent(version.value)}`)
+  if (result.yanked) throw new Error('This release has been withdrawn. Choose another version.')
+  if (result.version && result.version !== version.value) throw new Error('Registry returned a different package release.')
   builds.value = result.artifacts
   const shared = scope.value === 'shared' && result.artifacts.find(item => item.shared_installed && item.host_selection.compatible)
   variant.value = (shared && shared.variant) || result.recommended_variant || result.artifacts.find(item => item.host_selection.compatible)?.variant || ''
@@ -128,15 +160,22 @@ defineExpose({ show })
         </ul>
       </section>
       <ul class="package-list" aria-label="Notebook packages">
-        <li v-for="item in status.packages" :key="`${item.name}@${item.version}/${item.variant}`">
+        <li v-for="item in status.packages" :key="packageID(item)">
           <div>
             <strong :title="item.name">{{ item.display_name || item.name.split('/').at(-1) }}</strong>
             <span v-if="item.version">{{ item.version }}<template v-if="item.variant"> · {{ item.variant }}</template><template v-if="item.scope"> · {{ item.scope === 'shared' ? 'Shared' : 'This notebook' }}</template></span>
             <span v-if="item.missing" class="package-missing">Missing</span>
+            <span v-if="updates[packageID(item)]?.state === 'checking'" role="status">Checking for updates…</span>
+            <span v-else-if="updates[packageID(item)]?.state === 'current'" role="status">Up to date</span>
+            <span v-else-if="updates[packageID(item)]?.state === 'failed'" class="package-missing" role="alert">Update check failed: {{ (updates[packageID(item)] as Extract<PackageUpdate, { state: 'failed' }>).message }}</span>
           </div>
           <template v-if="status.can_manage">
             <button v-if="item.missing" :disabled="busy || !!pending" :aria-label="`Find ${item.name} in registry`" @click="lookup(item)">Find in Registry…</button>
-            <button v-else :disabled="busy || !!pending || running()" :aria-label="`Remove package ${item.name}`" @click="remove(item)">Remove…</button>
+            <div v-else class="package-actions">
+              <button v-if="updates[packageID(item)]?.state === 'available'" :disabled="busy || !!pending" @click="prepareUpdate(item)">Update to {{ (updates[packageID(item)] as Extract<PackageUpdate, { state: 'available' }>).version }}…</button>
+              <button class="icon-button" :disabled="busy || !!pending" :aria-label="`Check for Updates to ${item.name}`" :title="`Check for updates to ${item.display_name || item.name}`" @click="checkUpdates(item)">↻</button>
+              <button class="package-remove" :disabled="busy || !!pending || running()" :aria-label="`Remove package ${item.name}`" @click="remove(item)">Remove…</button>
+            </div>
           </template>
         </li>
       </ul>

@@ -4,6 +4,7 @@ from notebook.core.common import decode, digest
 from notebook.core.host import book_entries, book_read, book_text
 from sources import command_id, file_bytes
 from models import InvalidInput, WebError
+from permissions import permission_requests
 
 export Transfer
 
@@ -37,6 +38,7 @@ class Transfer:
     raise InvalidInput("project.json must be valid UTF-8 text.") unless document
     checked = @notebooks.call("project.validate", {document: document, files: files})
     parsed = decode(document)
+    permission_requests(files, {}, parsed)
     {document: document, files: files, fingerprint: digest({document: document, files: hashes}),
       summary: {title: parsed[:title], sheets: parsed[:sheets].count, modules: (parsed[?:modules] or []).count, files: files.count, bytes: checked[:bytes]}}
 

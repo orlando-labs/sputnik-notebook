@@ -1,0 +1,10 @@
+[
+  { "name": "insert before Unicode CRLF target", "source": "head\r\n😀 цель\r\ntail\r\n", "line": 1, "edited": "new\r\nhead\r\n😀 цель\r\ntail\r\n", "expectedLine": 2, "expectedText": "😀 цель" },
+  { "name": "delete earlier lines", "source": "one\ntwo\nthree\ntarget\ntail", "line": 3, "edited": "one\ntarget\ntail", "expectedLine": 1, "expectedText": "target" },
+  { "name": "edit bookmarked line", "source": "head\nanswer = 1\ntail", "line": 1, "edited": "head\nanswer = 42\ntail", "expectedLine": 1, "expectedText": "answer = 42" },
+  { "name": "keep duplicate line identity", "source": "first\nrepeat\nsecond\nrepeat\nend", "line": 3, "edited": "intro\nfirst\nrepeat\nsecond\nrepeat\nend", "expectedLine": 4, "expectedText": "repeat" },
+  { "name": "empty buffer", "source": "head\ntarget", "line": 1, "edited": "", "expectedLine": 0, "expectedText": "" },
+  { "name": "trailing empty line", "source": "head\n", "line": 1, "edited": "intro\nhead\n", "expectedLine": 2, "expectedText": "" },
+  { "name": "move within replaced block", "source": "head\na\ntarget\nb\nend", "line": 2, "edited": "head\nb\na\ntarget\nend", "expectedLine": 3, "expectedText": "target" },
+  { "name": "normalize line endings", "source": "one\rtarget\rthree", "line": 1, "edited": "one\ntarget\nthree", "expectedLine": 1, "expectedText": "target" }
+]

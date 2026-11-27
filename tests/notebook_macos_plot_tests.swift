@@ -3,11 +3,12 @@ import SwiftUI
 
 private final class PlotFixtureStore: ObservableObject {
     @Published var panels: [NotebookFigurePanel]
+    @Published var stale = false
     init(_ panels: [NotebookFigurePanel]) { self.panels = panels }
 }
 private struct LivePlotFixture: View {
     @ObservedObject var store: PlotFixtureStore
-    var body: some View { NotebookFigureView(panels: store.panels, stale: false) }
+    var body: some View { NotebookFigureView(panels: store.panels, stale: store.stale) }
 }
 
 @main
@@ -26,15 +27,46 @@ private enum NotebookPlotTests {
         let panels = try JSONDecoder().decode([NotebookFigurePanel].self,
             from: JSONSerialization.data(withJSONObject: displays))
         precondition(panels.count == 2)
+        var lifted = panels[0]
+        precondition(!lifted.shadow)
+        lifted.shadow = true
+        let roundtrip = try JSONDecoder().decode(NotebookFigurePanel.self, from: JSONEncoder().encode(lifted))
+        precondition(roundtrip.shadow && roundtrip.data == panels[0].data && roundtrip.plot_scene == panels[0].plot_scene)
+        precondition(roundtrip != panels[0])
+        if CommandLine.arguments.contains("--shadow-preview") {
+            let preview = NSHostingView(rootView: NotebookFigureView(panels: [lifted], stale: false)
+                .padding(28).frame(width: 1000).background(Color(red: 0.93, green: 0.93, blue: 0.90)))
+            preview.frame = NSRect(x: 0, y: 0, width: 1000, height: 740)
+            let window = NSWindow(contentRect: preview.frame, styleMask: [], backing: .buffered, defer: false)
+            window.contentView = preview
+            preview.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            if let bitmap = preview.bitmapImageRepForCachingDisplay(in: preview.bounds) {
+                preview.cacheDisplay(in: preview.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])!.write(to:
+                    fixture.deletingLastPathComponent().appendingPathComponent("plot-viewer-shadow.png"))
+            }
+        }
         let panel = panels[0]
         let scene = NotebookPlotScene.decode(panel.plot_scene, width: panel.width, height: panel.height)!
+        var legendScene = scene
+        legendScene.legend = [PlotLegendEntry(name: "train", color: "#a7513f"), PlotLegendEntry(name: "validation", color: "#245b73")]
+        precondition(legendScene.legendLayout(width: 800).rows == 1)
+        precondition(legendScene.plotFrame(view: legendScene.initialViewport, size: CGSize(width: 800, height: 540)).height < scene.originalFrame.height)
+        precondition(legendScene.png(view: legendScene.initialViewport, width: 800, height: 540) != nil)
+        let legendBefore = NSBitmapImageRep(data: legendScene.png(view: legendScene.initialViewport, width: 800, height: 540)!)!
+        let legendAfter = NSBitmapImageRep(data: legendScene.png(view: PlotViewport([1, 0, 3, 10])!, width: 800, height: 540)!)!
+        let legendY = 540 - Int(legendScene.legendLayout(width: 800).height) + 13
+        precondition(legendBefore.colorAt(x: 20, y: legendY) == legendAfter.colorAt(x: 20, y: legendY),
+                     "zoom keeps the legend at the same screen position")
         precondition(scene.version == 2 && scene.paper?.width == 80 && scene.paper?.tile != nil && scene.fontSize == 16)
         let view = PlotViewport([1, 0, 3, 10])!
         precondition(scene.initialViewport.values == [0, 0, 4, 16])
         precondition(NotebookPlotScene.decode(panels[1].plot_scene, width: 800, height: 540)!.initialViewport == view)
         let size = CGSize(width: 800, height: 540)
         let frame = scene.plotFrame(view: scene.initialViewport, size: size)
-        precondition(frame == scene.originalFrame)
+        precondition(frame.origin == scene.originalFrame.origin && frame.width == scene.originalFrame.width)
+        precondition(frame.maxY <= scene.originalFrame.maxY, "native font metrics can require more bottom space")
         let middle = CGPoint(x: frame.midX, y: frame.midY)
         let data = scene.dataPoint(middle, view: scene.initialViewport, frame: frame)
         near(data.x, 2); near(data.y, 8)
@@ -63,6 +95,28 @@ private enum NotebookPlotTests {
         func changed(_ change: (inout [String: Any]) -> Void) -> NotebookPlotScene? {
             var object = source; change(&object)
             return NotebookPlotScene.decode(String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8), width: 800, height: 540)
+        }
+        for fontSize in [11.0, 24.0] {
+            let empty = changed {
+                $0["bounds"] = [0, 0, 1, 1]; $0["padding"] = 44
+                $0["layers"] = []; $0["decorations"] = []; $0["legend"] = []
+                $0["title"] = "baseline cross-entropy"; $0["x_label"] = "Epoch"; $0["y_label"] = "Loss"
+                $0["typography"] = ["size": fontSize, "color": "#1f2937"]
+            }!
+            let chartSize = CGSize(width: 940, height: 420)
+            let textHeight = ("Epoch" as NSString).size(withAttributes:
+                [.font: NotebookPlotTypography.font(ofSize: fontSize * 1.125)]).height
+            for entries in [[], [PlotLegendEntry(name: "train", color: "#a7513f")]] {
+                var chart = empty; chart.legend = entries
+                let f = chart.plotFrame(view: chart.initialViewport, size: chartSize)
+                let labelBottom = f.maxY + fontSize + 24 + textHeight
+                precondition(labelBottom <= chartSize.height - chart.legendLayout(width: chartSize.width).height - 12,
+                             "axis name needs a bottom inset with or without a legend")
+            }
+            if fontSize == 11 {
+                try empty.png(view: empty.initialViewport, width: 940, height: 420)!.write(to:
+                    fixture.deletingLastPathComponent().appendingPathComponent("plot-empty-padding.png"))
+            }
         }
         let down = changed { $0["y_down"] = true }!
         near(down.dataPoint(frame.origin, view: down.initialViewport, frame: frame).y, 0)
@@ -182,6 +236,36 @@ private enum NotebookPlotTests {
                      "new live geometry retains the selected range")
         canvases(hosting)[0].onReset?(); settle()
         precondition(canvases(hosting)[0].viewport == scene.initialViewport)
+
+        // Wide figures must keep their source ratio even in narrow grid
+        // columns. A minimum canvas height used to stretch the entire scene,
+        // including text, before the user had resized the window.
+        var wideSource = source
+        wideSource["frame"] = [44, 68, 852, 308]
+        wideSource["padding"] = 44
+        wideSource["legend"] = [["name": "train", "color": "#a7513f"], ["name": "validation", "color": "#245b73"]]
+        let widePanel = NotebookFigurePanel(
+            plot_scene: String(data: try JSONSerialization.data(withJSONObject: wideSource), encoding: .utf8),
+            mime: "application/vnd.sputnik.plot+json", caption: "Wide figure", width: 940, height: 420, data: Data())
+        precondition(widePanel.scene != nil)
+        store.panels = Array(repeating: widePanel, count: 3)
+        for stale in [false, true] {
+            store.stale = stale
+            for width in [1000.0, 1450.0, 760.0, 1200.0] {
+                liveWindow.setContentSize(NSSize(width: width, height: 700)); settle()
+                let mounted = canvases(hosting)
+                precondition(mounted.count == 3)
+                let rightEdge = mounted.map { $0.convert($0.bounds, to: hosting).maxX }.max()!
+                precondition(abs(rightEdge - (hosting.bounds.width - 13)) <= 2,
+                             "figure must use the available width without an empty column at \(width), stale=\(stale)")
+                for canvas in mounted {
+                    let expectedHeight = canvas.bounds.width * canvas.imageSize.height / canvas.imageSize.width
+                    // AppKit rounds the hosted view's frame to screen points.
+                    precondition(abs(canvas.bounds.height - expectedHeight) <= 1,
+                                 "figure must scale uniformly at width \(width), stale=\(stale): \(canvas.bounds.size)")
+                }
+            }
+        }
         liveWindow.orderOut(nil)
         print("notebook_macos_plot_tests: ok")
 

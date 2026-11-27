@@ -15,6 +15,10 @@ class Storage:
       CREATE TABLE IF NOT EXISTS revision_storage(revision TEXT PRIMARY KEY,created INTEGER NOT NULL,bytes INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS receipt_storage(project TEXT,command TEXT,created INTEGER NOT NULL,PRIMARY KEY(project,command));
       CREATE TABLE IF NOT EXISTS run_heads(project TEXT,owner TEXT,latest TEXT,presentation TEXT,PRIMARY KEY(project,owner));
+      CREATE TABLE IF NOT EXISTS cell_artifact_heads(project TEXT,owner TEXT,cell TEXT,run TEXT,PRIMARY KEY(project,owner,cell));
+      CREATE INDEX IF NOT EXISTS cell_artifacts_run ON cell_artifact_heads(run);
+      CREATE TABLE IF NOT EXISTS cell_artifact_resets(project TEXT PRIMARY KEY,seq INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS artifact_migrations(id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS runtime_resets(project TEXT,epoch TEXT,PRIMARY KEY(project,epoch));
       CREATE TABLE IF NOT EXISTS storage_deletions(path TEXT PRIMARY KEY,project TEXT,bytes INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS runs_owner ON runs(project,sheet_id);
@@ -33,6 +37,14 @@ class Storage:
       @core.sql("INSERT OR IGNORE INTO runtime_resets SELECT project,epoch FROM dependency_resets")
       @core.sql("INSERT OR IGNORE INTO run_heads(project,owner,latest) SELECT project,sheet_id,id FROM runs WHERE rowid IN (SELECT MAX(rowid) FROM runs GROUP BY project,sheet_id)")
       @core.sql("UPDATE run_heads SET presentation=(SELECT id FROM runs WHERE project=run_heads.project AND sheet_id=run_heads.owner AND presentation IS NOT NULL ORDER BY rowid DESC LIMIT 1) WHERE presentation IS NULL")
+      unless @core.row("SELECT id FROM artifact_migrations WHERE id='cell-artifacts-v1'"):
+        @core.sql("INSERT OR IGNORE INTO cell_artifact_heads SELECT project,owner,cell,run FROM (SELECT r.project,r.sheet_id AS owner,json_extract(c.value,'$.id') AS cell,r.id AS run,ROW_NUMBER() OVER (PARTITION BY r.project,r.sheet_id,json_extract(c.value,'$.id') ORDER BY s.seq DESC) AS rank FROM runs r JOIN run_storage s ON s.run=r.id JOIN json_each(CASE WHEN json_valid(r.result_json) THEN r.result_json ELSE NULL END,'$.cells') c WHERE r.presentation IS NOT NULL AND r.action IN ('run','run_all','inputs','watch') AND json_extract(c.value,'$.ok')=1 AND json_extract(c.value,'$.dirty')=0) WHERE rank=1")
+        @core.sql("INSERT INTO artifact_migrations VALUES('cell-artifacts-v1')")
+      @core.rows("SELECT DISTINCT project FROM cell_artifact_heads").each |record|:
+        project = record[:project]
+        document = @core.row("SELECT v.document FROM projects p JOIN revisions v ON v.id=p.head WHERE p.id=?", [project])
+        if document and Json.parse(document[:document])[?:retain_cell_results] == false: clear_artifacts(project)
+        else: prune_artifacts(project)
     @core.rows("SELECT run FROM run_storage").each |record|:
       @core.sql("UPDATE run_storage SET artifact_bytes=?,live_bytes=? WHERE run=?", [file_bytes("runs/" + record[:run] + ".bin"), file_bytes("runs/" + record[:run] + ".live.bin"), record[:run]])
       if @core.row("SELECT id FROM runs WHERE id=? AND state IN ('succeeded','failed','cancelled','force-stopped','interrupted')", [record[:run]]):
@@ -56,7 +68,8 @@ class Storage:
     pending = scalar("SELECT COALESCE(SUM(bytes),0) AS n FROM storage_deletions" + where, params)
     history = scalar("SELECT COALESCE(SUM(length(CAST(m.title AS BLOB))+length(m.version)+128),0) AS n FROM run_metadata m JOIN runs r ON r.id=m.run" + (if project then " WHERE r.project=?" else ""), params)
     provenance = scalar("SELECT COALESCE(SUM(length(CAST(p.payload AS BLOB))+128),0) AS n FROM run_provenance p JOIN runs r ON r.id=p.run" + (if project then " WHERE r.project=?" else ""), params)
-    runs + revisions + receipts + events + services + pending + history + provenance
+    artifact_heads = scalar("SELECT COUNT(*)*256 AS n FROM cell_artifact_heads" + where, params)
+    runs + revisions + receipts + events + services + pending + history + provenance + artifact_heads
 
   def active(project = null):
     scalar("SELECT COUNT(*) AS n FROM runs WHERE state NOT IN ('succeeded','failed','cancelled','force-stopped','interrupted')" + (if project then " AND project=?" else ""), if project then [project] else [])
@@ -134,7 +147,29 @@ class Storage:
       @core.sql("DELETE FROM storage_deletions WHERE path=?", [relative])
 
   def protected_ids(project):
-    @core.rows("SELECT latest AS id FROM run_heads WHERE project=? UNION SELECT presentation AS id FROM run_heads WHERE project=? AND presentation IS NOT NULL UNION SELECT r.id FROM runs r JOIN run_metadata m ON m.run=r.id WHERE r.project=? AND m.pinned=1 UNION SELECT id FROM runs WHERE project=? AND state NOT IN ('succeeded','failed','cancelled','force-stopped','interrupted')", [project, project, project, project]).map: $it[:id]
+    @core.rows("SELECT latest AS id FROM run_heads WHERE project=? UNION SELECT presentation AS id FROM run_heads WHERE project=? AND presentation IS NOT NULL UNION SELECT run AS id FROM cell_artifact_heads WHERE project=? UNION SELECT r.id FROM runs r JOIN run_metadata m ON m.run=r.id WHERE r.project=? AND m.pinned=1 UNION SELECT id FROM runs WHERE project=? AND state NOT IN ('succeeded','failed','cancelled','force-stopped','interrupted')", [project, project, project, project, project]).map: $it[:id]
+
+  def retain_artifacts(project, owner, run, cells, previous):
+    reset = @core.row("SELECT seq FROM cell_artifact_resets WHERE project=?", [project])
+    sequence = scalar("SELECT seq AS n FROM run_storage WHERE run=?", [run])
+    return if reset and sequence <= reset[:seq]
+    cells.each |cell|:
+      old = previous.find: $it[:id] == cell[:id]
+      if cell[:ok] and not cell[:dirty] and (not old or old[?:evaluations] != cell[?:evaluations]):
+        @core.sql("INSERT INTO cell_artifact_heads VALUES(?,?,?,?) ON CONFLICT(project,owner,cell) DO UPDATE SET run=excluded.run", [project, owner, cell[:id], run])
+    prune_artifacts(project)
+
+  def clear_artifacts(project):
+    sequence = scalar("SELECT COALESCE(MAX(s.seq),0) AS n FROM run_storage s JOIN runs r ON r.id=s.run WHERE r.project=?", [project])
+    @core.sql("INSERT INTO cell_artifact_resets VALUES(?,?) ON CONFLICT(project) DO UPDATE SET seq=excluded.seq", [project, sequence])
+    @core.sql("DELETE FROM cell_artifact_heads WHERE project=?", [project])
+
+  def prune_artifacts(project):
+    # Bound the extra protection independently of the complete run history.
+    capacity = Math.max(1, Math.min(20, @policies.effective(project)[:run_count] // 2))
+    retained = @core.rows("SELECT h.run FROM cell_artifact_heads h JOIN run_storage s ON s.run=h.run WHERE h.project=? GROUP BY h.run ORDER BY MAX(s.seq) DESC", [project])
+    retained.drop(capacity).each |old|:
+      @core.sql("DELETE FROM cell_artifact_heads WHERE project=? AND run=?", [project, old[:run]])
 
   def drop_run(record):
     id = record[:id]
@@ -240,7 +275,7 @@ class Storage:
       ["run_inputs", "run_targets", "run_metadata", "run_provenance"].each: @core.sql("DELETE FROM " + $it + " WHERE run IN (SELECT id FROM runs WHERE project=?)", [project])
       @core.sql("DELETE FROM run_storage WHERE run IN (SELECT id FROM runs WHERE project=?)", [project])
       @core.sql("DELETE FROM revision_storage WHERE revision IN (SELECT id FROM revisions WHERE project=?)", [project])
-      ["runs", "run_heads", "run_usage", "revisions", "runtime_records", "receipts", "receipt_storage", "events", "services", "cell_inputs", "worker_settings", "worker_environments", "tombstones", "runtime_resets", "dependency_resets"].each:
+      ["runs", "run_heads", "cell_artifact_heads", "cell_artifact_resets", "run_usage", "revisions", "runtime_records", "receipts", "receipt_storage", "events", "services", "cell_inputs", "worker_settings", "worker_environments", "tombstones", "runtime_resets", "dependency_resets"].each:
         @core.sql("DELETE FROM " + $it + " WHERE project=?", [project])
       @core.sql("DELETE FROM projects WHERE id=?", [project])
       @core.sql("DELETE FROM policy_usage WHERE kind='project' AND id=?", [project])

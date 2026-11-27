@@ -1,5 +1,52 @@
 import Foundation
 
+// Portable requests travel with the book. Only host settings authorize execution.
+struct NotebookPermissionRequests: Codable {
+    static let filename = "permissions.json"
+    var version = 1
+    var workers: [String: [String]] = [:]
+
+    static func read(from root: URL) throws -> Self {
+        let file = try NotebookBookFiles(root: root).url(filename)
+        guard FileManager.default.fileExists(atPath: file.path) else { return .init() }
+        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, (values.fileSize ?? Int.max) <= 1_048_576 else {
+            throw NotebookFailure(message: "Notebook permission requests must be a regular file up to 1 MiB.")
+        }
+        let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        guard value.version == 1, value.workers.count <= 2048,
+              value.workers.allSatisfy({ key, grants in
+                  (key == "@book" || key.hasPrefix("sheet:") || key.hasPrefix("module:")) &&
+                  grants.count <= 128 && grants.joined(separator: "\n").utf8.count <= 32768 &&
+                  grants.allSatisfy { !$0.contains(where: { $0.isNewline || $0 == "\0" }) }
+              }) else { throw NotebookFailure(message: "Invalid notebook permission requests.") }
+        return value
+    }
+
+    func write(to root: URL) throws {
+        let file = try NotebookBookFiles(root: root).url(Self.filename)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(self)
+        guard data.count <= 1_048_576 else { throw NotebookFailure(message: "Notebook permission requests exceed 1 MiB.") }
+        try data.write(to: file, options: .atomic)
+    }
+
+    @discardableResult
+    static func record(_ grants: [String], worker: String, in root: URL) throws -> Bool {
+        try record([worker: grants], in: root)
+    }
+
+    @discardableResult
+    static func record(_ workers: [String: [String]], in root: URL) throws -> Bool {
+        var value = try read(from: root)
+        let previous = value.workers
+        value.workers.merge(workers) { _, current in current }
+        guard value.workers != previous else { return false }
+        try value.write(to: root)
+        return true
+    }
+}
+
 enum NotebookBookPage: Equatable {
     case markdown(String)
     case attachments

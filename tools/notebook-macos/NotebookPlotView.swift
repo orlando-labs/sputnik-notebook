@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+/// A host-only paper lift. Exports render the source scene or use its bytes.
+struct NotebookFigureShadow: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        content.shadow(color: Color(red: 0.25, green: 0.20, blue: 0.14).opacity(enabled ? 0.20 : 0),
+                       radius: 7, x: 0, y: 4)
+    }
+}
+
 /// A persistent label stays visible after the field's placeholder is replaced.
 struct NotebookPlotField<Content: View>: View {
     let title: String
@@ -21,6 +30,7 @@ struct NotebookPlotView: View {
     var onOpen: (() -> Void)? = nil
     var onSave: (() -> Void)? = nil
     var onShare: (() -> Void)? = nil
+    var shadow = false
     private var current: PlotViewport { viewport ?? scene.initialViewport }
 
     var body: some View {
@@ -28,7 +38,10 @@ struct NotebookPlotView: View {
                              onOpen: onOpen, onSave: onSave, onShare: onShare) {
             PlotCanvas(scene: scene, imageSize: CGSize(width: width, height: height), viewport: current,
                        onZoom: { viewport = $0 }, onOpen: onOpen, onReset: { viewport = nil })
+                // The native canvas scales the source scene to these bounds.
+                // A minimum height here would stretch text and geometry.
                 .aspectRatio(CGFloat(width) / CGFloat(height), contentMode: .fit)
+                .modifier(NotebookFigureShadow(enabled: shadow))
                 .accessibilityLabel("Interactive plot: drag a rectangle to zoom; double-click to reset")
                 .help("Drag to zoom · double-click to reset · click to open")
         }
@@ -39,6 +52,7 @@ struct NotebookPlotView: View {
 struct NotebookPlotControls<Canvas: View>: View {
     let initialViewport: PlotViewport?
     @Binding var viewport: PlotViewport?
+    var axisLimits: Binding<PlotAxisLimits?>? = nil
     var onOpen: (() -> Void)? = nil
     var onSave: (() -> Void)? = nil
     var onShare: (() -> Void)? = nil
@@ -51,7 +65,10 @@ struct NotebookPlotControls<Canvas: View>: View {
     @State private var error: String?
     @State private var fieldsEdited = false
     private var current: PlotViewport? { viewport ?? initialViewport }
-    private var hasView: Bool { viewport != nil && viewport != initialViewport }
+    private var hasView: Bool {
+        if let axisLimits { return axisLimits.wrappedValue != nil }
+        return viewport != nil && viewport != initialViewport
+    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -60,7 +77,7 @@ struct NotebookPlotControls<Canvas: View>: View {
                     NotebookObjectMenu(title: "Plot actions") {
                         Button(showAxes ? "Hide axes settings" : "Axes…") { showAxes.toggle(); loadFields() }
                             .disabled(current == nil)
-                        if hasView { Button("Reset axes") { viewport = nil; loadFields() } }
+                        if hasView { Button("Reset axes", action: reset) }
                         if let onOpen { Button("Open…", action: onOpen) }
                         if let onSave { Divider(); Button("Save PNG…", action: onSave) }
                         if let onShare { Button("Share…", action: onShare) }
@@ -68,7 +85,7 @@ struct NotebookPlotControls<Canvas: View>: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if hasView {
-                        Button("Reset axes") { viewport = nil; loadFields() }
+                        Button("Reset axes", action: reset)
                             .buttonStyle(.plain).font(.caption)
                             .padding(.horizontal, 9).padding(.vertical, 5)
                             .background(.regularMaterial, in: Capsule())
@@ -110,6 +127,7 @@ struct NotebookPlotControls<Canvas: View>: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Leave a bound empty for automatic limits.").font(.caption).foregroundStyle(.secondary)
                     if let error { Text(error).font(.caption).foregroundStyle(.red) }
                 }
                 .padding(16)
@@ -122,13 +140,14 @@ struct NotebookPlotControls<Canvas: View>: View {
         }
         .onAppear(perform: loadFields)
         .onChange(of: viewport) { loadFields() }
+        .onChange(of: axisLimits?.wrappedValue) { loadFields() }
         .onChange(of: current) { if !fieldsEdited { loadFields() } }
     }
     private func axisLabel(_ title: String) -> some View {
         Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
     }
     private func axisField(_ title: String, value: Binding<String>, compact: Bool = false) -> some View {
-        TextField(title, text: editing(value)).textFieldStyle(.plain)
+        TextField("Automatic", text: editing(value)).textFieldStyle(.plain)
             .font(.system(size: 13)).padding(.horizontal, 8)
             .frame(minWidth: compact ? 60 : 110, idealWidth: 110, maxWidth: 110)
             .frame(height: 30)
@@ -150,15 +169,24 @@ struct NotebookPlotControls<Canvas: View>: View {
     }
     private func loadFields() {
         guard let current else { return }
-        xMin = String(current.xMin); xMax = String(current.xMax)
-        yMin = String(current.yMin); yMax = String(current.yMax); error = nil; fieldsEdited = false
+        let values = (axisLimits?.wrappedValue?.values ?? current.values.map { Optional($0) })
+            .map { $0.map { String($0) } ?? "" }
+        xMin = values[0]; yMin = values[1]; xMax = values[2]; yMax = values[3]
+        error = nil; fieldsEdited = false
+    }
+    private func reset() {
+        if let axisLimits { axisLimits.wrappedValue = nil }
+        else { viewport = nil }
+        loadFields()
     }
     private func apply() {
-        let values = [xMin, yMin, xMax, yMax].compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) }
-        guard let value = PlotViewport(values) else {
-            error = "Enter finite bounds with minimum < maximum (and a resolvable interval)."; return
+        guard let limits = PlotAxisLimits(fields: [xMin, yMin, xMax, yMax]),
+              let current, let value = limits.resolved(automatic: current) else {
+            error = "Use finite bounds with minimum < maximum (and a resolvable interval), or leave them empty for automatic limits."; return
         }
-        viewport = value; loadFields()
+        if let axisLimits { axisLimits.wrappedValue = limits }
+        else { viewport = limits.isAutomatic ? nil : value }
+        loadFields()
     }
 }
 

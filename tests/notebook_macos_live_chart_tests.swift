@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -15,6 +16,8 @@ private final class BenchmarkDriver: ObservableObject {
 
 private final class LiveChartFixtureStore: ObservableObject {
     @Published var chart: NotebookLiveChart
+    @Published var shadow = false
+    var authoredBounds = false
     init(_ chart: NotebookLiveChart) { self.chart = chart }
 }
 
@@ -22,7 +25,10 @@ private struct LiveChartFixture: View {
     @ObservedObject var store: LiveChartFixtureStore
     var body: some View {
         NotebookLiveChartView(chart: store.chart, title: "Training loss", xLabel: "Optimizer step",
-                              yLabel: "Cross-entropy loss", stroke: "#d97706").equatable().padding(16)
+                              yLabel: "Cross-entropy loss", stroke: "#d97706",
+                              yMin: store.authoredBounds ? 0 : nil, yMax: store.authoredBounds ? 100 : nil,
+                              xMin: store.authoredBounds ? 0 : nil, xMax: store.authoredBounds ? 15 : nil,
+                              shadow: store.shadow).equatable().padding(16)
     }
 }
 
@@ -80,7 +86,9 @@ private enum LiveChartTests {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         do {
-            try rendererTests()
+            try axisLimitsTests()
+            if CommandLine.arguments.contains("--axis-editor-ui") { try axisEditorUITests() }
+            else { try rendererTests() }
             if let flag = CommandLine.arguments.firstIndex(of: "--training-benchmark") {
                 try await trainingBenchmark(worker: CommandLine.arguments[flag + 1],
                                             project: CommandLine.arguments[flag + 2])
@@ -93,7 +101,134 @@ private enum LiveChartTests {
     }
 
     @MainActor
+    private static func axisEditorUITests() throws {
+        let store = LiveChartFixtureStore(.init(id: "accuracy", points: [.init(x: 1, y: 60), .init(x: 12, y: 95)], total_points: 2, replace_chart: true))
+        store.authoredBounds = true
+        let host = NSHostingView(rootView: LiveChartFixture(store: store))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        window.contentView = host; window.makeKeyAndOrderFront(nil)
+        func settle() {
+            host.layoutSubtreeIfNeeded()
+            if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) { host.cacheDisplay(in: host.bounds, to: bitmap) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            host.layoutSubtreeIfNeeded()
+        }
+        func views<T: NSView>(_ root: NSView, of type: T.Type) -> [T] {
+            (root as? T).map { [$0] } ?? root.subviews.flatMap { views($0, of: type) }
+        }
+        settle()
+        let canvas = views(host, of: NotebookLiveChartCanvasView.self).first!
+        let button = views(host, of: NSPopUpButton.self).first!, menu = button.menu!
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            menu.cancelTracking()
+            if let index = menu.items.firstIndex(where: { $0.title == "Axes…" }) { menu.performActionForItem(at: index) }
+        }
+        button.performClick(nil); settle()
+        func fields() -> [NSTextField] { views(host, of: NSTextField.self).filter { $0.placeholderString == "Automatic" } }
+        try check(fields().count == 4, "Axes menu opens four fields with Automatic placeholders")
+        func edit(_ index: Int, _ text: String, submit: Bool = true) throws {
+            let field = fields()[index]; field.selectText(nil)
+            guard let editor = field.currentEditor() as? NSTextView else { throw TestError.failed("axis field editor missing") }
+            editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            if submit { editor.insertNewline(nil) } else { window.makeFirstResponder(nil) }
+            settle()
+        }
+        try edit(2, "")
+        try check(canvas.viewport?.values == [0, 60, 15, 100] && fields()[2].stringValue.isEmpty,
+                  "submitting an empty Y minimum applies automatic data bounds in the actual wrapper")
+        store.chart.points.append(.init(x: 20, y: 40)); store.chart.total_points += 1; settle()
+        try check(canvas.viewport?.values == [0, 40, 15, 100] && fields()[2].stringValue.isEmpty,
+                  "incoming samples move the automatic boundary without replacing its empty field")
+        try edit(0, "", submit: false); try edit(1, "", submit: false); try edit(3, "")
+        try check(canvas.viewport?.xMax ?? 0 >= 20 && canvas.viewport?.yMin == 40 && canvas.viewport?.yMax == 95 && fields().allSatisfy { $0.stringValue.isEmpty },
+                  "clearing every field selects fully automatic axes through the native editor")
+        let automatic = canvas.viewport
+        try edit(0, "bad")
+        try check(canvas.viewport == automatic && fields()[0].stringValue == "bad", "invalid input retains the previous selection and editable draft")
+        try edit(0, "")
+        let zoom = PlotViewport([2, 50, 10, 90])!
+        canvas.onZoom?(zoom); settle()
+        try check(canvas.viewport == zoom && fields().allSatisfy { !$0.stringValue.isEmpty }, "drag zoom replaces automatic fields with explicit bounds")
+        canvas.onReset?(); settle()
+        try check(canvas.viewport?.values == [0, 0, 15, 100], "double-click reset restores authored limits after automatic editing and zoom")
+        print("native automatic axis editor tests passed")
+    }
+
+    private static func axisLimitsTests() throws {
+        let automatic = PlotAxisLimits(fields: ["", " \n", "", ""])!
+        try check(automatic.isAutomatic && automatic.viewport == nil,
+                  "empty and whitespace bounds select automatic limits")
+        let partial = PlotAxisLimits(fields: ["0", "", "15", "100,0"])!
+        try check(partial.yMin == nil && partial.yMax == 100 && partial.viewport == nil,
+                  "one empty bound remains automatic while the other three stay fixed")
+        let manual = PlotAxisLimits(fields: ["0", "20", "15", "100"])!
+        try check(manual.viewport == PlotViewport([0, 20, 15, 100]) && PlotAxisLimits(manual.viewport!) == manual,
+                  "manual fields and drag zoom share the same explicit limits")
+        for fields in [["0", "bad", "15", "100"], ["0", "nan", "15", "100"],
+                       ["0", "", "inf", "100"], ["0", "", "1e150", "100"],
+                       ["15", "", "0", "100"], ["0", "100", "15", "100"],
+                       ["0", "1", "15", "1.00000000000001"]] {
+            try check(PlotAxisLimits(fields: fields) == nil,
+                      "malformed, nonfinite, reversed and unresolvable explicit bounds remain invalid")
+        }
+        let style = NotebookLiveChartStyle(title: "Accuracy", xLabel: "Epoch", yLabel: "%", stroke: "#245b73",
+                                           yMin: 0, yMax: 100, xMin: 0, xMax: 15)
+        var chart = NotebookLiveChart(id: "accuracy", points: [.init(x: 1, y: 60), .init(x: 12, y: 95)],
+                                      total_points: 2, replace_chart: true)
+        let size = CGSize(width: 900, height: 360)
+        let selected = NotebookLiveChartScene.make(chart: chart, style: style.applying(partial), size: size)!
+        try check(selected.bounds == [0, 60, 15, 100], "clearing Y minimum overrides the board's saved zero")
+        chart.points.append(.init(x: 20, y: 40)); chart.total_points += 1
+        let updated = NotebookLiveChartScene.make(chart: chart, style: style.applying(partial), size: size)!
+        try check(updated.bounds == [0, 40, 15, 100], "new samples update only automatic limits")
+        let autoScene = NotebookLiveChartScene.make(chart: chart, style: style.applying(automatic), size: size)!
+        try check(autoScene.bounds[2] >= 20 && autoScene.bounds[1] == 40 && autoScene.bounds[3] == 95,
+                  "clearing all four limits follows data beyond the board's saved range")
+        let reset = NotebookLiveChartScene.make(chart: chart, style: style.applying(nil), size: size)!
+        try check(reset.bounds == [0, 0, 15, 100], "reset restores the authored board range")
+        let outside = PlotAxisLimits(fields: ["", "200", "", ""])!
+        let outsideScene = NotebookLiveChartScene.make(chart: chart, style: style.applying(outside), size: size)!
+        try check(outsideScene.bounds[1] == 200 && outsideScene.bounds[3] > 200,
+                  "an automatic opposite bound expands when the explicit bound lies beyond the data")
+        try check(partial.resolved(automatic: reset.initialViewport)?.values == [0, 0, 15, 100],
+                  "static figures resolve blank limits against their source scene")
+        let render = NotebookLiveChartRenderState()
+        render.capture(chart: chart, style: style.applying(partial), size: size, scene: updated, backingScale: 2)
+        try check(render.png(viewport: partial.viewport) == updated.png(view: updated.initialViewport, size: size, scale: 2),
+                  "PNG export preserves mixed automatic and explicit live limits")
+    }
+
+    @MainActor
     private static func rendererTests() throws {
+        try check(NotebookProgressDuration.eta(current: 25, total: 100, elapsed: 2_000, done: false, running: true) == 6_000,
+                  "ETA uses the average completion rate")
+        try check(NotebookProgressDuration.eta(current: 3, total: 4, elapsed: 1_000, done: false, running: true) == 334,
+                  "ETA rounds remaining milliseconds up")
+        for (current, total, elapsed, done, running) in [
+            (0.0, 100.0, UInt64(2_000), false, true), (1, 0, 2_000, false, true),
+            (100, 100, 2_000, false, true), (101, 100, 2_000, false, true),
+            (25, 100, 2_000, true, true), (25, 100, 2_000, false, false),
+            (25, 100, 0, false, true), (.nan, 100, 2_000, false, true),
+            (25, .infinity, 2_000, false, true), (25, 100, .max, false, true),
+        ] {
+            try check(NotebookProgressDuration.eta(current: current, total: total, elapsed: elapsed, done: done, running: running) == nil,
+                      "stopped, complete, unknown and invalid progress must not display ETA")
+        }
+        let progressComponent = NotebookBoardComponent(id: "progress", kind: "progress", title: "Training", show_eta: true)
+        let savedProgress = try JSONDecoder().decode(NotebookBoardComponent.self, from: JSONEncoder().encode(progressComponent))
+        try check(savedProgress.show_eta == true, "ETA visibility survives saving a progress component")
+        let progressDurations: [(UInt64, String)] = [
+            (60_000, "00:01:00"), (273_900, "00:04:33"), (3_599_999, "00:59:59"),
+            (3_600_000, "01:00:00"), (86_399_999, "23:59:59"), (86_400_000, "1d 00:00:00"),
+            (90_061_000, "1d 01:01:01"), (172_800_000, "2d 00:00:00"),
+            (.max, "213503982334d 14:25:51")
+        ]
+        for (milliseconds, expected) in progressDurations {
+            try check(NotebookProgressDuration.text(milliseconds) == expected, "progress duration at \(milliseconds) ms must be \(expected)")
+        }
+        try check(NotebookProgressDuration.text(59_000) == "59 s", "short progress durations retain seconds")
         try check(NotebookPlotTypography.title.pointSize == 20 &&
                   NotebookPlotTypography.tick.pointSize == 11 && NotebookPlotTypography.axis.pointSize == 13 &&
                   [NotebookPlotTypography.title, NotebookPlotTypography.tick, NotebookPlotTypography.axis]
@@ -120,6 +255,7 @@ private enum LiveChartTests {
         try check(large.layers[0].commands[0].points.count < chart.points.count && abs(terminal.x - 2399) < 1e-9,
                   "display sampling retains the terminal point")
         let output = URL(fileURLWithPath: "build", isDirectory: true)
+        try paperTextureTests(chart: chart, style: style, output: output)
         try large.png(view: large.initialViewport, width: 900, height: 420)!.write(to: output.appendingPathComponent("live-chart-plot-style.png"))
         try small.png(view: small.initialViewport, width: 450, height: 320)!.write(to: output.appendingPathComponent("live-chart-plot-style-narrow.png"))
         let accuracy = NotebookLiveChart(id: "accuracy", points: [NotebookChartPoint(x: 1, y: 98)], total_points: 1, replace_chart: true)
@@ -234,11 +370,31 @@ private enum LiveChartTests {
         try check(mounted.viewport == mounted.scene?.initialViewport,
                   "reset restores automatic axes through the live wrapper's state binding")
 
+        func snapshotHost() -> NSBitmapImageRep {
+            let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds)!
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            return bitmap
+        }
+        let plain = snapshotHost(), canvasFrame = mounted.convert(mounted.bounds, to: hosting)
+        let sceneBuilds = mounted.sceneBuildCount
+        store.shadow = true; settleHost()
+        let lifted = snapshotHost()
+        let scale = Double(plain.pixelsWide) / hosting.bounds.width
+        let left = max(0, Int((canvasFrame.minX - 10) * scale)), right = max(left, Int(canvasFrame.minX * scale) - 1)
+        var changedPixels = 0
+        for y in 0..<plain.pixelsHigh {
+            for x in left..<right where plain.colorAt(x: x, y: y) != lifted.colorAt(x: x, y: y) { changedPixels += 1 }
+        }
+        try check(changedPixels > 0 && mounted.convert(mounted.bounds, to: hosting) == canvasFrame,
+                  "enabling shadow changes pixels outside the chart without changing its geometry")
+        try check(mounted.sceneBuildCount == sceneBuilds, "shadow changes do not rebuild the data scene")
+        try lifted.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("live-chart-shadow-preview.png"))
+
         let captioned = NotebookLiveChartView(chart: chart, title: "Training loss",
             caption: "Training cross-entropy · every optimizer step. Held-out data is reserved for validation.",
             xLabel: "Optimizer step", yLabel: "Cross-entropy loss", stroke: "#d97706", cellHeight: 320)
-        let captionHost = NSHostingView(rootView: captioned.equatable().frame(width: 350, height: 320))
-        hostWindow.setContentSize(CGSize(width: 350, height: 320))
+        let captionHost = NSHostingView(rootView: captioned.equatable().frame(width: 350))
+        hostWindow.setContentSize(CGSize(width: 350, height: 440))
         hostWindow.contentView = captionHost
         func settleCaption() {
             captionHost.layoutSubtreeIfNeeded()
@@ -246,20 +402,59 @@ private enum LiveChartTests {
             captionHost.layoutSubtreeIfNeeded()
         }
         settleCaption()
+        let captionedHeight = captionHost.fittingSize.height
+        hostWindow.setContentSize(CGSize(width: 350, height: captionedHeight)); settleCaption()
         let captionCanvasHeight = canvases(captionHost).first!.bounds.height
-        try check(captionCanvasHeight > 144 && captionCanvasHeight < 290,
-                  "wrapped caption reserves space below the canvas within a fixed-height card")
+        try check(abs(captionCanvasHeight - 320) < 1 && captionedHeight > 340,
+                  "wrapped caption increases card height while preserving the plot canvas")
         let captionBitmap = captionHost.bitmapImageRepForCachingDisplay(in: captionHost.bounds)!
         captionHost.cacheDisplay(in: captionHost.bounds, to: captionBitmap)
         try captionBitmap.representation(using: .png, properties: [:])!
             .write(to: output.appendingPathComponent("live-chart-caption-preview.png"))
         var withoutCaption = captioned
         withoutCaption.caption = ""
-        captionHost.rootView = withoutCaption.equatable().frame(width: 350, height: 320)
+        captionHost.rootView = withoutCaption.equatable().frame(width: 350)
         settleCaption()
-        try check(canvases(captionHost).first!.bounds.height > captionCanvasHeight + 20,
-                  "caption edits update an equatable live chart and clearing restores canvas space")
+        try check(abs(canvases(captionHost).first!.bounds.height - captionCanvasHeight) < 1 && captionHost.fittingSize.height < captionedHeight - 20,
+                  "caption edits update an equatable live chart without changing canvas space")
         hostWindow.orderOut(nil)
+    }
+
+    @MainActor
+    private static func paperTextureTests(chart: NotebookLiveChart, style: NotebookLiveChartStyle, output: URL) throws {
+        for appearance in [NotebookLiveChartAppearance.graphPaperAmber, .graphPaperBlue] {
+            var style = style; style.appearance = appearance
+            let size = CGSize(width: 450, height: 320)
+            guard let scene = NotebookLiveChartScene.make(chart: chart, style: style, size: size),
+                  let paper = scene.paper else { throw TestError.failed("live chart paper asset missing") }
+            let hash = SHA256.hash(data: paper.rgba).map { String(format: "%02x", $0) }.joined()
+            if appearance == .graphPaperAmber {
+                // Obtained from the real plot Figure scene fixture as well as
+                // generate-chart-paper.s; this detects a redrawn substitute.
+                try check(hash == "59eae799239ed87d595bcea9cafd20c6e66f2181bff7a03af727e369fa1be1cd",
+                          "live chart uses plot's original raster paper pixels")
+            }
+            let unique = Set(stride(from: 0, to: paper.rgba.count, by: 4).map { paper.rgba.subdata(in: $0..<($0 + 4)) })
+            try check(unique.count >= 18, "paper retains the source raster grain")
+            for scale in [1.0, 2.0] {
+                guard let png = scene.png(view: scene.initialViewport, size: size, scale: scale),
+                      let image = NSBitmapImageRep(data: png) else { throw TestError.failed("paper PNG missing") }
+                // Compare a text/grid-free margin against the actual tile,
+                // across tile boundaries and at both backing scales.
+                for y in 0..<160 {
+                    for x in 0..<12 {
+                        let source = (y % paper.height * paper.width + x % paper.width) * 4
+                        guard let pixels = image.bitmapData else { throw TestError.failed("paper pixel missing") }
+                        let pixel = Int(Double(y) * scale) * image.bytesPerRow + Int(Double(x) * scale) * 4
+                        for channel in 0..<4 {
+                            try check(pixels[pixel + channel] == paper.rgba[source + channel],
+                                      "PNG preserves plot's top-left texture phase and grain at \(Int(scale))x")
+                        }
+                    }
+                }
+                try png.write(to: output.appendingPathComponent("live-\(appearance.rawValue)-\(Int(scale))x.png"))
+            }
+        }
     }
 
     @MainActor

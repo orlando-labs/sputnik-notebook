@@ -17,7 +17,7 @@ objects or choose figure dimensions in the training module.
 
 The designer's **Caption** field saves descriptive text below the chart,
 separate from the title and axis labels. Captions use monospaced text, wrap
-at the card width and reserve space within fixed-height rows. They remain
+at the card width and add space below a fixed-height plot canvas. They remain
 visible while waiting for points. Numeric channels do not carry the captions
 from `notebook.show`; the MNIST board supplies the original loss/accuracy
 descriptions itself.
@@ -46,7 +46,11 @@ The native canvas shares drag-to-zoom and double-click reset with static plots.
 Their common viewer controls provide **Axes…** (explicit X/Y limits),
 **Save PNG…**, and a visible **Reset axes** badge after selecting a range.
 Explicit viewer ranges remain selected as new points arrive. Reset returns to
-the current automatic/board-defined range. PNG export freezes the displayed
+the current automatic/board-defined range. In **Axes…**, leave any bound empty
+to follow the data automatically while retaining the other explicit bounds.
+Empty bounds override saved board limits for the current view and continue to
+follow incoming samples and visible series; clearing all four selects fully
+automatic axes. **Reset axes** restores the board-defined limits. PNG export freezes the displayed
 data and chosen axes before showing the save dialog, includes all retained
 points, and rasterizes at the display's backing scale with the on-screen
 layout and typography.
@@ -55,6 +59,34 @@ clearing a limit restores its automatic value. The channel, labels, color and
 each range limit have persistent visible field labels in the designer; the
 viewer's axis editor also labels all four bounds. MNIST accuracy declares
 epochs 1–5 and 0–100%, and integral X data uses integer tick labels.
+
+Multi-series charts place their interactive legend below the canvas. Entries
+wrap into rows at the available card width; long names can wrap within an
+entry. Disabled entries remain available in the UI so they can be enabled again.
+The plot canvas keeps its height. Legend rows, captions and a compact history
+status increase the card and board row height; an authored live-chart row height
+is a minimum. Per-series stale/retention details are available in the status tooltip.
+
+**Chart appearance** in Board Designer and the cell component editor selects
+Standard, Graph paper · amber or Graph paper · blue. The saved `p1.chart_style`
+value defaults to Standard for existing books. Graph paper reuses `plot`'s scene
+renderer and data-space minor/half-step/major grid. Paper grain uses the original
+`plot.graph_paper().texture_raster` PNG assets, tiled without interpolation;
+zooming and exported PNGs use the same appearance, including the legend background.
+
+**Chart shadow** in both editors saves the component's optional `shadow` flag
+(off by default). Single- and multi-series live charts use the same paper shadow
+as Figure, applied only to the plot surface, outside its clipping boundary.
+Legends, captions and axis controls do not cast the shadow; PNG export retains
+the chart's original pixels without the display shadow.
+
+Multi-series PNG export appends a measured, wrapping legend below the plot.
+The Save action freezes the current visible-series selection before opening
+the save panel, independently of a pending/throttled canvas redraw. The plot
+and exported legend contain exactly that selection; disabled series are omitted
+from both. If every series is disabled, saving asks the user to enable one
+instead of exporting the previous captured chart. Selected axis bounds and
+all retained points of the visible series are preserved.
 
 This is separate from static figures. A **Figure** component still selects a
 sheet cell and displays its `notebook.show(plot.Figure)` output batch. Static

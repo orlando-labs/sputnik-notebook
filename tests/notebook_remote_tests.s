@@ -4,6 +4,7 @@ from "./notebook_package_catalog_test" import PackageCatalogFixture
 from "./notebook_remote_test_support" import check, eventually, document, reserve, close_process, signal, alive?, Harness
 from notebook.core.common import digest, command_at
 from notebook.core.host import ServiceProcess
+import sqlite3
 from net.http import Server
 from "./notebook_remote_regression_tests" import inputs, actions, durable_restart
 from "./notebook_remote_desktop_tests" import desktop_actions, targeted_commands
@@ -11,6 +12,53 @@ from "./notebook_remote_desktop_tests" import desktop_actions, targeted_commands
 export main
 
 def equal(left, right, message): check(digest(left) == digest(right), message)
+
+def saved_artifacts(h):
+  project = "saved-artifacts"
+  route = "/v1/projects/" + project
+  doc = document("score = 42\nnotebook.chart_point(\"loss\", 0, 0.25)\nnotebook.images(\"examples\", [{data: [255], width: 1, height: 1, format: :gray}])\nscore\n")
+  doc[:sheets][0][:cells].push!({id: "2", kind: "code", mode: "manual", source: "score + 1\n"})
+  saved = h.upload(project, doc)
+  run = h.start(project, saved[:revision], null, {action: "run_all"})
+  check(h.wait_run(run[:run_id])[:state] == "succeeded", "artifact fixture completes")
+  heads = h.call("GET", route + "/registry")[:saved_artifacts]
+  check(heads.count == 2 and heads.all? |head|: head[:run] == run[:run_id], "successful cells are indexed")
+  h.call("POST", route + "/restart", {command_id: SecureRandom.hex(12), sheet_id: "main", runtime_epoch: run[:runtime_epoch]})
+  equal(h.call("GET", route + "/registry")[:saved_artifacts], heads, "reset preserves saved artifacts")
+  failed = h.start(project, saved[:revision], null, {cell_id: "2"})
+  check(h.wait_run(failed[:run_id])[:state] == "failed", "saved locals are not injected into the new runtime")
+  equal(h.call("GET", route + "/registry")[:saved_artifacts], heads, "failure preserves last successful cells")
+  doc[:sheets][0][:cells][0][:source] = "score = 100\nscore\n"
+  saved = h.upload(project, doc, {}, saved[:revision])
+  newer = h.start(project, saved[:revision])
+  check(h.wait_run(newer[:run_id])[:state] == "succeeded", "source edit runs successfully")
+  heads = h.call("GET", route + "/registry")[:saved_artifacts]
+  first = heads.find: $it[:cell] == "1"
+  second = heads.find: $it[:cell] == "2"
+  check(first[:run] == newer[:run_id], "edited cell updates its artifact even when source sync resets evaluation counters")
+  check(second[:run] == run[:run_id], "single cell run keeps the other successful artifact")
+  h.restart_agent()
+  equal(h.call("GET", route + "/registry")[:saved_artifacts], heads, "artifacts survive an agent restart")
+  # Simulate upgrading a database that already has immutable run artifacts.
+  sqlite3.open(h.root + "/metadata.sqlite") |db|:
+    db.exec("DELETE FROM artifact_migrations WHERE id='cell-artifacts-v1'")
+    db.execute("DELETE FROM cell_artifact_heads WHERE project=?", params: [project])
+  h.restart_agent()
+  migrated = h.call("GET", route + "/registry")[:saved_artifacts]
+  first = migrated.find: $it[:cell] == "1"
+  check(migrated.count == 2 and first[:run] == newer[:run_id], "one-time migration indexes existing successful cell artifacts")
+  doc[:retain_cell_results] = false
+  saved = h.upload(project, doc, {}, saved[:revision])
+  check(h.call("GET", route + "/registry")[:saved_artifacts].empty?, "opt-out clears artifact pointers")
+  h.restart_agent()
+  doc[:retain_cell_results] = true
+  saved = h.upload(project, doc, {}, saved[:revision])
+  check(h.call("GET", route + "/registry")[:saved_artifacts].empty?, "reenabling and restarting never revive cleared outputs")
+  next = h.start(project, saved[:revision], null, {action: "run_all"})
+  check(h.wait_run(next[:run_id])[:state] == "succeeded", "new successful run after opt-out")
+  check(h.call("GET", route + "/registry")[:saved_artifacts].count == 2, "new run repopulates artifacts")
+  h.delete(project)
+  print "PASS saved artifacts: partial runs, source sync, failure, reset, agent restart, migration and opt-out"
 
 def sheet_transfers(h):
   project = "sheet-transfers"
@@ -157,6 +205,7 @@ def snapshots(h):
 
 def execution(h):
   sources = [
+    "raise ValueError(\"null coalescing\") unless [false ?? (1 // 0), null ?? 7, false or 7, 0 or 7] == [false, 7, 7, 0]\n42\n",
     "callback = &print\ncopied = &callback\nvalue = copied\nraise ValueError(\"reference\") unless value == null and (&callback) == (&print)\n42\n",
     "raise ValueError(\"membership\") unless 2 in [1, 2, 3]\n42\n",
     "raise ValueError(\"Unicode regexp\") unless r\"\\Aя+\\z\"i ~= \"ЯЯ\"\n42\n",
@@ -220,6 +269,8 @@ def portable_packages(h):
   fs.atomic_write_text(foreign + "/native-library", "machine-specific bytes")
   fs.atomic_write_text(source + "/library.s", "package library\n")
   fs.atomic_write_text(book + "/project.json", Json.generate(document("from editor_probe import answer\nanswer()\n")))
+  permissions = Json.generate({version: 1, workers: {"@book": ["time.now=*"], "sheet:main": ["fs.read=/old-host/models"]}})
+  fs.atomic_write_text(book + "/permissions.json", permissions)
   fs.atomic_write_text(book + "/packages/imports.index", "test/editor-probe\teditor_probe\ttest.editor_probe\n")
   system.command("/bin/ln", "-s", foreign, version + "/macos-aarch64-prebuilt-runtime").run()
   system.command("/bin/ln", "-s", foreign + "/missing", version + "/source").run()
@@ -228,15 +279,18 @@ def portable_packages(h):
     "--project", project, "--directory", book, "--request-file", request]
   system.command(h.args[:core], *cli, "--command", "prepare").capture(timeout: 20.0)
   files = Json.parse(fs.read_text(request))[:files]
-  equal(files.keys.sorted, ["packages/authored/library.s", "packages/dependencies.index", "packages/imports.index"],
+  equal(files.keys.sorted, ["packages/authored/library.s", "packages/dependencies.index", "packages/imports.index", "permissions.json"],
     "prepared snapshot carries dependency inputs and excludes host builds")
   check(files["packages/dependencies.index"] == Base64.encode("test/editor-probe\t1.0.0\n".bytes), "retain name and version across linked variants")
+  check(files["permissions.json"] == Base64.encode(permissions.bytes), "handoff carries permission requests")
   check(not fs.exists?(book + "/packages/dependencies.index"), "preparing leaves the source book untouched")
   system.command("/bin/ln", "-s", foreign + "/native-library", source + "/outside.s").run()
   rejected = system.command(h.args[:core], *cli, "--command", "prepare", "--json-errors").capture(timeout: 20.0)
   error = Json.parse(rejected.stdout.to_str)[:remote_error]
   check(error[:status] == 400 and error[:message].contains?("packages/authored/outside.s"), "reject an authored symlink under packages")
   saved = Json.parse(system.command(h.args[:core], *cli, "--command", "upload_prepared").capture(timeout: 20.0).stdout.to_str)
+  settings = h.call("GET", "/v1/projects/" + project + "/worker-settings/main")
+  equal(settings[:grants], [], "uploading permission requests never authorizes execution")
   route = "/v1/projects/" + project + "/dependencies"
   missing = h.call("GET", route)[:packages]
   check(missing.count == 1 and missing[0][:missing] and missing[0][:name] == "test/editor-probe" and missing[0][:version] == "1.0.0",
@@ -251,6 +305,7 @@ def portable_packages(h):
   check(terminal[:state] == "succeeded", Json.generate(terminal))
   installed = h.call("GET", route)[:packages]
   check(installed.count == 1 and not installed[0][?:missing] and installed[0][:variant] == "source", "resolved build satisfies the dependency")
+  equal(installed[0][?:runtime_grants], ["fs.read=/package-fixture"], "restored inventory exposes required package grants for bulk review: " + Json.generate(installed))
   done = h.wait_run(h.start(project, saved[:revision])[:run_id])
   check(done[:state] == "succeeded" and done[:result][:cells][0][:result] == "42", Json.generate(done))
   h.delete(project)
@@ -473,11 +528,27 @@ def main():
   parser.arg("--worker", required: true)
   parser.arg("--compiler", required: true)
   parser.arg("--root", required: true)
-  parser.arg("--mode", default: "remote", choices: ["remote", "serve", "catalog", "catalog-ui", "command", "restart", "desktop-actions", "grants", "transfers"])
+  parser.arg("--mode", default: "remote", choices: ["remote", "serve", "catalog", "catalog-ui", "command", "restart", "desktop-actions", "grants", "transfers", "artifacts", "handoff", "language"])
   parser.arg("--ui-test")
   args = parser.parse_or_raise
   root = args[:root]
   fs.mkdir_p(root)
+  if args[:mode] == "language":
+    h = Harness(args, root + "/language")
+    try: execution(h)
+    ensure: h.close!()
+    return 0
+  if args[:mode] == "artifacts":
+    h = Harness(args, root + "/artifacts")
+    try:
+      saved_artifacts(h)
+      if args[?:ui_test]:
+        result = system.command(args[:ui_test], "--remote-saved-results", "--core", args[:core], "--url", "http://127.0.0.1:" + h.port.to_str, "--token", h.root + "/token").capture(timeout: 120.0, check: false)
+        print result.stdout.to_str
+        print result.stderr.to_str unless result.stderr.empty?
+        check(result.success?, "Swift remote saved artifacts regression failed")
+    ensure: h.close!()
+    return 0
   if args[:mode] == "transfers":
     h = Harness(args, root + "/transfers")
     try: sheet_transfers(h)
@@ -509,13 +580,19 @@ def main():
     if args[:mode] == "catalog-ui":
       checked = system.command(args[:ui_test], args[:core], env: {SPUTNIK_PKG_REGISTRY: fixture.origin, SPUTNIK_TEST_PACKAGE_CATALOG: "1", SPUTNIK_PKG_CREDENTIALS: ""}).capture(timeout: 180.0, check: false)
       check(checked.success?, checked.stdout.to_str + checked.stderr.to_str)
-      equal(fixture.downloads, ["1.0.0"], "editor downloads only its selected version")
+      equal(fixture.downloads, ["1.0.0", "1.1.0"], "editor downloads only the selected installation and its confirmed update")
       print checked.stdout.to_str
     else:
       h = Harness(args, root + "/remote", fixture.origin)
       try:
         catalog(h, fixture.origin)
-        unless args[:mode] == "catalog":
+        if args[:mode] == "handoff":
+          portable_packages(h)
+          if args[?:ui_test]:
+            checked = system.command(args[:ui_test], args[:core], env: {SPUTNIK_TEST_PERMISSION_HANDOFF: "1", SPUTNIK_TEST_PERMISSION_URL: "http://127.0.0.1:" + h.port.to_str, SPUTNIK_TEST_PERMISSION_TOKEN: h.root + "/token"}).capture(timeout: 180.0, check: false)
+            check(checked.success?, checked.stdout.to_str + checked.stderr.to_str)
+            print checked.stdout.to_str
+        elif args[:mode] != "catalog":
           snapshots(h)
           execution(h)
           cancellation(h)

@@ -18,7 +18,15 @@ struct NotebookModuleError: Decodable {
 struct NotebookSourceSelection: Equatable {
     let source: String
     let range: NotebookSourceRange
+    var characters: NSRange? = nil
+    var focus = true
     let id = UUID()
+    init(source: String, range: NotebookSourceRange) { self.source = source; self.range = range }
+    init(source: String, characters: NSRange, focus: Bool = true) {
+        self.source = source; self.characters = characters
+        self.focus = focus
+        self.range = .init(start_line: 0, start_column: 0, end_line: 0, end_column: 0, whole_line: false)
+    }
 }
 
 struct NotebookSourceLines {

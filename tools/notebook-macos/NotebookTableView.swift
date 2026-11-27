@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+private enum NotebookSearchTableKey: EnvironmentKey { static let defaultValue: NotebookSearchTableRequest? = nil }
+extension EnvironmentValues {
+    var notebookSearchTable: NotebookSearchTableRequest? {
+        get { self[NotebookSearchTableKey.self] }
+        set { self[NotebookSearchTableKey.self] = newValue }
+    }
+}
+
 struct NotebookTableSnapshot: Decodable {
     struct Column: Decodable, Identifiable { let id: String, title: String, type: String }
     struct Row: Decodable, Identifiable { let id: String, values: [NotebookTableValue] }
@@ -50,6 +58,7 @@ struct NotebookTableSnapshot: Decodable {
 }
 
 struct NotebookTableView: View {
+    @Environment(\.notebookSearchTable) private var searchRequest
     let table: NotebookTableSnapshot
     var stale = false
     var height: CGFloat? = nil
@@ -90,6 +99,7 @@ struct NotebookTableView: View {
                         }
                     }.background(NotebookPalette.canvas)
                     Divider()
+                    ScrollViewReader { proxy in
                     ScrollView(.vertical) {
                         LazyVStack(spacing: 0) {
                             ForEach(rows) { row in
@@ -102,10 +112,14 @@ struct NotebookTableView: View {
                                 .background(selectedRow == row.id ? NotebookPalette.sputnik.opacity(0.12) : .clear)
                                 .contentShape(Rectangle()).onTapGesture { selectedRow = row.id }
                                 .accessibilityElement(children: .combine)
+                                .id(row.id)
                                 Divider()
                             }
                         }
                     }.frame(height: height.map { max(48, $0 - 90) } ?? 260)
+                    .onAppear { revealSearch(proxy) }
+                    .onChange(of: searchRequest) { revealSearch(proxy) }
+                    }
                 }
             }
             if let binding = selectionBinding {
@@ -122,6 +136,13 @@ struct NotebookTableView: View {
                 if stale { Label("Previous result · stale", systemImage: "clock") }
             }.font(.caption).foregroundStyle(stale ? NotebookPalette.sputnik : NotebookPalette.muted)
         }.onAppear { restoreSelection() }.onChange(of: sourceID) { selectedRow = nil; restoreSelection() }
+    }
+
+    private func revealSearch(_ proxy: ScrollViewProxy) {
+        guard let target = searchRequest?.target,
+              target.snapshot == notebookSearchTableVersion(columns: table.columns.map(\.id), rows: table.rows.map { ($0.id, $0.values.map(\.text)) }) else { return }
+        query = ""; selectedRow = target.rowID
+        if let row = target.rowID { DispatchQueue.main.async { proxy.scrollTo(row, anchor: .center) } }
     }
     private var keyIndex: Int? {
         guard let name = selectionBinding?.keyColumn, !name.isEmpty else { return nil }

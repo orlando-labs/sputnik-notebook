@@ -15,6 +15,49 @@ struct PlotViewport: Equatable {
     }
 }
 
+/// An unset viewer limit follows the data, including future live samples.
+/// A nil selection restores the board's authored limits instead.
+struct PlotAxisLimits: Equatable {
+    let xMin: Double?, yMin: Double?, xMax: Double?, yMax: Double?
+    var values: [Double?] { [xMin, yMin, xMax, yMax] }
+    var viewport: PlotViewport? { PlotViewport(values.compactMap { $0 }) }
+    var isAutomatic: Bool { values.allSatisfy { $0 == nil } }
+
+    init(_ viewport: PlotViewport) {
+        xMin = viewport.xMin; yMin = viewport.yMin; xMax = viewport.xMax; yMax = viewport.yMax
+    }
+
+    init?(fields: [String]) {
+        guard fields.count == 4 else { return nil }
+        var values: [Double?] = []
+        for field in fields {
+            let text = field.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { values.append(nil); continue }
+            guard let value = Double(text.replacingOccurrences(of: ",", with: ".")),
+                  value.isFinite, abs(value) < 1e150 else { return nil }
+            values.append(value)
+        }
+        xMin = values[0]; yMin = values[1]; xMax = values[2]; yMax = values[3]
+        guard resolved(automatic: PlotViewport([0, 0, 1, 1])!) != nil else { return nil }
+    }
+
+    func resolved(automatic: PlotViewport) -> PlotViewport? {
+        var bounds = zip(values, automatic.values).map { $0 ?? $1 }
+        for axis in 0...1 {
+            let scale = max(abs(bounds[axis]), abs(bounds[axis + 2]))
+            if bounds[axis + 2] - bounds[axis] <= max(1e-150, scale * 1e-13) {
+                let delta = max(1, scale * 2e-6)
+                if values[axis] != nil && values[axis + 2] == nil {
+                    bounds[axis + 2] = bounds[axis] + delta
+                } else if values[axis] == nil && values[axis + 2] != nil {
+                    bounds[axis] = bounds[axis + 2] - delta
+                }
+            }
+        }
+        return PlotViewport(bounds)
+    }
+}
+
 private enum PlotSceneError: Error { case invalid }
 
 /// Carry plot's monospaced chart aesthetic into native figures and live
@@ -133,6 +176,10 @@ struct PlotGridLine {
 
 /// Portable closed drawing vocabulary; no code, callbacks, file references or
 /// VM objects. Both preview and exported zoomed PNG use this same renderer.
+struct PlotLegendEntry: Decodable {
+    let name: String, color: String
+}
+
 struct NotebookPlotScene: Decodable {
     let version: Int, bounds: [Double], frame: [Double]
     let padding: Double, color_scale: Bool, aspect_equal: Bool
@@ -141,6 +188,7 @@ struct NotebookPlotScene: Decodable {
     var typography: PlotTypography? = nil
     var ticks: PlotTickSteps? = nil
     var paper: PlotPaper? = nil
+    var legend: [PlotLegendEntry]? = nil
 
     static func decode(_ json: String?, width: Int, height: Int) -> NotebookPlotScene? {
         guard let json, !json.isEmpty, json.utf8.count <= 4 * 1024 * 1024,
@@ -156,6 +204,9 @@ struct NotebookPlotScene: Decodable {
               Double(height) - 2 * scene.padding - (scene.title.isEmpty ? 0 : 24) > 0,
               PlotCommand.color(scene.background) != nil, scene.layers.count <= 10000,
               [scene.title, scene.x_label, scene.y_label].allSatisfy({ $0.utf8.count <= 65536 }) else { return nil }
+        if let legend = scene.legend {
+            guard legend.count <= 64, legend.allSatisfy({ $0.name.utf8.count <= 1024 && PlotCommand.color($0.color) != nil }) else { return nil }
+        }
         if scene.version == 2 {
             guard scene.typography?.valid == true, scene.ticks?.valid == true else { return nil }
             if scene.paper != nil && !scene.paper!.prepare() { return nil }
@@ -179,9 +230,25 @@ struct NotebookPlotScene: Decodable {
     var initialViewport: PlotViewport { PlotViewport(bounds)! }
     var originalFrame: CGRect { CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]) }
     var fontSize: Double { typography?.size ?? 11 }
+    func legendLayout(width: Double) -> (columns: Int, rows: Int, height: Double) {
+        guard let legend, !legend.isEmpty else { return (1, 0, 0) }
+        let longest = legend.map { Double($0.name.count) * fontSize * 0.64 + 48 }.max() ?? 80
+        let columns = max(1, min(legend.count, Int(max(1, width - 32) / longest)))
+        let rows = (legend.count + columns - 1) / columns
+        return (columns, rows, Double(rows) * (fontSize + 13) + 16)
+    }
     func plotFrame(view: PlotViewport, size: CGSize) -> CGRect {
-        var left = padding, right = padding
+        var left = padding, right = padding, bottom = padding
         if axes && typography != nil {
+            // Reserve the tick/axis text height and a 12 px inset, independently of the legend.
+            let tickHeight = ("0" as NSString).size(withAttributes:
+                [.font: NotebookPlotTypography.font(ofSize: fontSize)]).height
+            bottom = max(bottom, tickHeight + 24)
+            if !x_label.isEmpty {
+                let axisHeight = (x_label as NSString).size(withAttributes:
+                    [.font: NotebookPlotTypography.font(ofSize: fontSize * 1.125)]).height
+                bottom = max(bottom, fontSize + 24 + axisHeight + 12)
+            }
             let advance = fontSize * 0.64, span = view.yMax - view.yMin
             for i in 0...5 { left = max(left, Double(Self.tick(view.yMin + Double(i) / 5 * span, span: span).count) * advance + 12) }
             left = max(left, Double(Self.tick(view.xMin, span: view.xMax - view.xMin).count) * advance / 2 + 4)
@@ -191,7 +258,7 @@ struct NotebookPlotScene: Decodable {
         }
         var f = CGRect(x: left, y: padding + (title.isEmpty ? 0 : 24),
                        width: size.width - left - right - (color_scale ? 72 : 0),
-                       height: size.height - 2 * padding - (title.isEmpty ? 0 : 24))
+                       height: max(1, size.height - padding - bottom - (title.isEmpty ? 0 : 24) - legendLayout(width: size.width).height))
         if aspect_equal {
             let scale = min(f.width / (view.xMax - view.xMin), f.height / (view.yMax - view.yMin))
             let w = (view.xMax - view.xMin) * scale, h = (view.yMax - view.yMin) * scale
@@ -306,13 +373,28 @@ struct NotebookPlotScene: Decodable {
         return points
     }
 
+    func drawBackground(size: CGSize) {
+        PlotCommand.color(background)!.setFill(); NSBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
+        if let tile = paper?.tile {
+            // Preserve the source raster's top-left phase and individual grain
+            // pixels, including at Retina scale and in exported PNGs.
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: CGRect(origin: .zero, size: size)).addClip()
+            for y in stride(from: CGFloat.zero, to: size.height, by: tile.size.height) {
+                for x in stride(from: CGFloat.zero, to: size.width, by: tile.size.width) {
+                    tile.draw(in: CGRect(origin: CGPoint(x: x, y: y), size: tile.size), from: .zero,
+                              operation: .sourceOver, fraction: 1, respectFlipped: true,
+                              hints: [.interpolation: NSImageInterpolation.none])
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
     func draw(view: PlotViewport, size: CGSize) {
         let f = plotFrame(view: view, size: size)
         guard f.width > 0, f.height > 0 else { return }
-        PlotCommand.color(background)!.setFill(); NSBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
-        if let tile = paper?.tile {
-            NSColor(patternImage: tile).setFill(); NSBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
-        }
+        drawBackground(size: size)
         let tickFont = typography.map { NotebookPlotTypography.font(ofSize: $0.size) } ?? NotebookPlotTypography.tick
         let axisFont = typography.map { NotebookPlotTypography.font(ofSize: $0.size * 1.125) } ?? NotebookPlotTypography.axis
         let titleFont = typography.map { NotebookPlotTypography.font(ofSize: $0.size * 1.625, weight: .semibold) } ?? NotebookPlotTypography.title
@@ -429,6 +511,17 @@ struct NotebookPlotScene: Decodable {
         NSGraphicsContext.restoreGraphicsState()
         if axes { (typography == nil ? NotebookPlotTypography.borderColor : PlotCommand.color("#64748b")!).setStroke(); let border = NSBezierPath(rect: f); border.lineWidth = 1; border.stroke() }
         for c in decorations { drawCommand(c, layer: nil) }
+        if let legend, !legend.isEmpty {
+            let layout = legendLayout(width: size.width), cell = max(1, size.width - 32) / Double(layout.columns)
+            let top = size.height - layout.height + 8
+            for (index, entry) in legend.enumerated() {
+                let x = 16 + Double(index % layout.columns) * cell
+                let y = top + Double(index / layout.columns) * (fontSize + 13)
+                line(CGPoint(x: x, y: y + fontSize / 2), CGPoint(x: x + 24, y: y + fontSize / 2),
+                     PlotCommand.color(entry.color)!, width: 2)
+                label(entry.name, CGPoint(x: x + 32, y: y), font: tickFont, color: textColor, align: 0)
+            }
+        }
     }
 
     func png(view: PlotViewport, width: Int, height: Int) -> Data? {

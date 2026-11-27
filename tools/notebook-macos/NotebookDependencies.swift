@@ -10,6 +10,8 @@ struct NotebookInstalledPackage: Decodable, Identifiable {
     let scope: String?
     let directory: String?
     private let missing: Bool?
+    var runtime_grants: [String]? = nil
+    var runtime_grants_error: String? = nil
     var id: String { name + "@" + version + (variant.map { "/" + $0 } ?? "") }
     var displayName: String { display_name ?? name.split(separator: "/").last.map(String.init) ?? name }
     var isMissing: Bool { missing == true }
@@ -30,6 +32,8 @@ struct NotebookDependencyInventory: Decodable {
     var environments: [NotebookDependencyEnvironment] = []
     var jobs: [NotebookDependencyJob] = []
     var ready: Ready?
+    var requiredGrants: [String] { Set(packages.flatMap { $0.runtime_grants ?? [] }).sorted() }
+    var uncheckedPackages: [String] { packages.filter { $0.runtime_grants == nil }.map(\.displayName) }
 }
 
 struct NotebookDependencyProgress {
@@ -56,7 +60,7 @@ struct NotebookPackageRelease: Decodable, Identifiable {
     let yanked: Bool
     let shared_installed: Bool?
     var id: String { version }
-    var stable: Bool { !version.contains("-") }
+    var stable: Bool { version.split(separator: "+", maxSplits: 1).first?.contains("-") != true }
 }
 struct NotebookPackageVersions: Decodable {
     let package_ref: String
@@ -64,6 +68,40 @@ struct NotebookPackageVersions: Decodable {
     let versions: [NotebookPackageRelease]
     var available: [NotebookPackageRelease] { versions.filter { !$0.yanked } }
     var latest: String? { available.first(where: \.stable)?.version ?? available.first?.version }
+    func update(after installed: String) -> String? {
+        // Keep stable installations on stable releases; preview installations
+        // can also advance to newer previews. Build metadata has no precedence.
+        let previews = Self.parts(installed)?.preview.isEmpty == false
+        return available.filter { $0.stable || previews }.map(\.version)
+            .filter { Self.newer($0, than: installed) }
+            .max { Self.newer($1, than: $0) }
+    }
+    private static func parts(_ version: String) -> (core: [UInt64], preview: [String])? {
+        guard let base = version.split(separator: "+", maxSplits: 1).first else { return nil }
+        let pieces = base.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let numbers = pieces[0].split(separator: ".", omittingEmptySubsequences: false)
+        let core = numbers.compactMap { UInt64($0) }
+        guard numbers.count == 3, core.count == 3 else { return nil }
+        let preview = pieces.count == 2 ? pieces[1].split(separator: ".", omittingEmptySubsequences: false).map(String.init) : []
+        guard preview.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return (core, preview)
+    }
+    private static func newer(_ candidate: String, than installed: String) -> Bool {
+        guard let lhs = parts(candidate), let rhs = parts(installed) else { return false }
+        if lhs.core != rhs.core { return rhs.core.lexicographicallyPrecedes(lhs.core) }
+        if lhs.preview.isEmpty || rhs.preview.isEmpty { return lhs.preview.isEmpty && !rhs.preview.isEmpty }
+        for (left, right) in zip(lhs.preview, rhs.preview) where left != right {
+            let leftNumeric = left.utf8.allSatisfy { (48...57).contains($0) }
+            let rightNumeric = right.utf8.allSatisfy { (48...57).contains($0) }
+            if leftNumeric != rightNumeric { return !leftNumeric }
+            if leftNumeric && left.count != right.count { return left.count > right.count }
+            return left > right
+        }
+        return lhs.preview.count > rhs.preview.count
+    }
+}
+enum NotebookPackageUpdate: Equatable {
+    case checking, current, available(String), failed(String)
 }
 struct NotebookPackageInstallOption: Decodable, Identifiable {
     let name: String, type: String, description: String, env: String
@@ -179,8 +217,13 @@ final class NotebookDependencyController: ObservableObject {
         let missing: [String]
     }
     @Published var inventory = NotebookDependencyInventory() {
-        didSet { updateNotebookPackageSuggestions() }
+        didSet {
+            let installed = Set(inventory.packages.filter { !$0.isMissing }.map(\.id))
+            packageUpdates = packageUpdates.filter { installed.contains($0.key) }
+            updateNotebookPackageSuggestions()
+        }
     }
+    @Published private(set) var packageUpdates: [String: NotebookPackageUpdate] = [:]
     @Published private(set) var notebookPackageSuggestions: [NotebookPackageSuggestion] = []
     @Published var requirementFile = "requirements.txt"
     @Published var requirements = ""
@@ -268,7 +311,7 @@ final class NotebookDependencyController: ObservableObject {
         }
     }
     var current: Bool { model.documentIdentity == document && model.remote.selected == execution }
-    var canChange: Bool { current && !busy && !catalogBusy && !model.busy && !model.executingWorker && !model.remote.busy && !model.remote.active && !inventory.jobs.contains(where: \.active) }
+    var canChange: Bool { current && !busy && !catalogBusy && !model.busy && !model.executingWorker && !model.remote.busy && !model.remote.active && !model.dependencyOperationActive && !model.remote.dependencyOperationActive && !inventory.jobs.contains(where: \.active) }
     var manifestChanged: Bool { requirements != files?.text(requirementFile) || gemfile != files?.text("Gemfile") }
     var lockedPython: Bool { requirementFile == "requirements.lock" }
 
@@ -414,7 +457,28 @@ final class NotebookDependencyController: ObservableObject {
         packageAllowNative = false; packageAllowNativeLarge = false; packageBuildFromSource = false
         registryInstallValues = [:]
     }
-    func findPackageVersions(for package: NotebookInstalledPackage? = nil) async {
+    func checkPackageUpdate(_ package: NotebookInstalledPackage) async {
+        guard current, !busy, !catalogBusy, !package.isMissing,
+              inventory.packages.contains(where: { $0.id == package.id && !$0.isMissing }) else { return }
+        packageUpdates[package.id] = .checking; catalogBusy = true
+        defer { catalogBusy = false }
+        do {
+            let versions: NotebookPackageVersions = try decode(await catalog(query: "versions", source: package.name))
+            guard current, inventory.packages.contains(where: { $0.id == package.id && !$0.isMissing }) else { return }
+            packageUpdates[package.id] = versions.update(after: package.version).map { .available($0) } ?? .current
+        } catch {
+            if current, inventory.packages.contains(where: { $0.id == package.id && !$0.isMissing }) {
+                packageUpdates[package.id] = .failed(error.localizedDescription)
+            }
+        }
+    }
+    func preparePackageUpdate(_ package: NotebookInstalledPackage) async {
+        guard current, !busy, !catalogBusy, case .available(let version) = packageUpdates[package.id],
+              inventory.packages.contains(where: { $0.id == package.id && !$0.isMissing }) else { return }
+        packageScope = package.scope ?? "shared"
+        await findPackageVersions(for: package, selecting: version)
+    }
+    func findPackageVersions(for package: NotebookInstalledPackage? = nil, selecting version: String? = nil) async {
         guard current, !busy, !catalogBusy else { return }
         if let package { packageName = package.name }
         let name = packageName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -427,7 +491,15 @@ final class NotebookDependencyController: ObservableObject {
             let catalog: NotebookPackageVersions = try decode(await catalog(query: "versions", source: name))
             guard current, generation == catalogGeneration else { return }
             packageCatalog = catalog; catalogName = name
-            packageVersion = catalog.available.first { $0.version == package?.version }?.version ?? catalog.latest ?? ""
+            if let version {
+                guard catalog.available.contains(where: { $0.version == version }) else {
+                    if let package { packageUpdates[package.id] = nil }
+                    catalogError = "This update is no longer available. Check for updates again."; return
+                }
+                packageVersion = version
+            } else {
+                packageVersion = catalog.available.first { $0.version == package?.version }?.version ?? catalog.latest ?? ""
+            }
             if packageVersion.isEmpty { catalogError = "No available releases in this registry."; return }
             try await fetchPackageVariants(generation: generation)
         } catch { if current && generation == catalogGeneration { catalogError = error.localizedDescription } }
@@ -506,6 +578,16 @@ final class NotebookDependencyController: ObservableObject {
             self.message = "Package permissions added to \(approval.targetDescription). Run cells when ready."
         }
         await refreshWorkerGrants()
+    }
+    @discardableResult func addExecutionGrants(approval: GrantApproval) async -> Bool {
+        guard canChange else { error = "Stop active runs and wait for dependency operations to finish."; return false }
+        await perform("Adding worker permissions…", refreshInventory: false) {
+            let updates = try await self.checkedPackageGrants(approval.missing, approval: approval)
+            try await self.applyPackageGrants(updates)
+            self.message = "Permissions added to \(approval.targetDescription). Run cells when ready."
+        }
+        await refreshWorkerGrants()
+        return current && error == nil
     }
     func chooseLocalPackage(_ path: String) {
         packageSource = path; packageVariant = ""; packageBackend = "cpu"; packageBundle = "none"
@@ -680,7 +762,7 @@ final class NotebookDependencyController: ObservableObject {
             self.log = self.logs(value)
         }
     }
-    private func perform(_ title: String, mutation: Bool = true, _ operation: () async throws -> Void) async {
+    private func perform(_ title: String, mutation: Bool = true, refreshInventory: Bool = true, _ operation: () async throws -> Void) async {
         guard current, !busy, !catalogBusy, !model.busy, !model.remote.busy else { return }
         guard !mutation || canChange else { error = "Stop active runs and wait for dependency operations to finish."; return }
         busy = true; error = nil; message = title
@@ -690,8 +772,8 @@ final class NotebookDependencyController: ObservableObject {
         defer { busy = false; operationStartedAt = nil; model.dependencyOperationActive = false; model.remote.dependencyOperationActive = false }
         do {
             try await operation()
-            inventory = try decode(await status())
-            if mutation { model.refreshComponentPackages() }
+            if refreshInventory { inventory = try decode(await status()) }
+            if mutation && refreshInventory { model.refreshComponentPackages() }
             if message == title { message = "Saved" }
         } catch { self.error = error.localizedDescription }
     }

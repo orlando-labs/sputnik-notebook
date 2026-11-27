@@ -56,22 +56,39 @@ class Execution:
     values = page[:runs].map: run_summary($it)
     {runs: values, before: if page[:next] then page[:next].to_str else null}
 
+  def artifacts(current, id, sheet):
+    project = @catalog.require_project(current, id)
+    result = call("run.artifacts", {project_id: project[:core_project_id], sheet_id: identifier(sheet)})
+    {artifacts: result[:artifacts].map |entry|: {cell: entry[:cell], run: entry[:run], revision: entry[:revision]}}
+
   def owned_run(project, run_id):
     record = call("run.get", {run_id: identifier(run_id)})
     raise NotFound() unless record[:project] == project[:core_project_id]
     record
 
-  def outputs(values):
+  def outputs(values, sources = [], modules = []):
     (values or []).map |value|:
-      {stream: value[:stream], text: value[:text]}
+      result = {stream: value[:stream], text: value[:text]}
+      file = value[?:source_file]
+      line = value[?:source_line]
+      if Str === file and Int === line and line > 0:
+        known_cell = sources.any? |cell|: file == "<isputnik-cell-#{cell[:id]}>"
+        if known_cell:
+          result.merge!({source_file: file, source_line: line})
+        else:
+          found = null
+          modules.each |mod|:
+            if (file == mod[:path] or file.ends_with?("/" + mod[:path])) and (not found or mod[:path].length > found[:path].length): found = mod
+          result.merge!({source_file: found[:path], source_line: line}) if found
+      result
 
-  def cells(summary, sources, rich = [], finished: false):
+  def cells(summary, sources, rich = [], finished: false, modules: []):
     return [] unless summary
     (summary[?:cells] or []).map |cell|:
       source = sources.find: $it[:id] == cell[:id]
       media = rich.find: $it[:id] == cell[:id]
       {id: cell[:id], source: if source then source[:source] else null, ok: cell[:ok], dirty: cell[:dirty],
-        result: cell[?:result] or "", error: cell[?:error] or "", output: outputs(cell[?:output]),
+        result: cell[?:result] or "", error: cell[?:error] or "", output: outputs(cell[?:output], sources, modules),
         result_format: if media then media[:result_format] else null,
         table: if media then media[:table] else null, displays: if media then media[:displays] else [], images: if media then media[:images] else [],
         audio: if media then media[:audio] else [], audio_controls: if media then media[:audio_controls] else [], audio_limited: if media then media[:audio_limited] else false,
@@ -102,7 +119,7 @@ class Execution:
       text_limited: rich[:text_limited],
       task_telemetry: rich[:task_telemetry],
       executing_cell: if live then live[:executing_cell] else "",
-      cells: cells(summary, sources, rich[:cells], finished: true), live_cells: cells(live, sources, rich[:cells])
+      cells: cells(summary, sources, rich[:cells], finished: true, modules: document[?:modules] or []), live_cells: cells(live, sources, rich[:cells], modules: document[?:modules] or [])
     })
 
   def public_environment_error(message):

@@ -634,8 +634,13 @@ changes separate from the current server head. Installed server packages and
 prepared environments are independent of the source archive.
 
 Dependencies lists installed Sputnik packages and operation history. Only the
-owner can install/remove packages using the server-configured registry. Shared
-server storage is the default. A matching installed build can be reused without
+owner can install/remove packages using the server-configured registry. Each
+installed package has a separate **↻ Check for Updates** button. The check shows
+**Up to date**, a retryable error, or **Update to VERSION…** without installing
+anything or restarting workers. Stable installations skip previews and withdrawn
+releases. Choosing an update selects that exact release in the installer and
+preserves the package's storage scope; installation remains an explicit action.
+Shared server storage is the default. A matching installed build can be reused without
 downloading it. Choose **This notebook only** to install a private copy. Native
 installation/build flags require the operator to start `backend/main.s` with
 `--allow-native-packages`; the default is disabled. The package build shows its
@@ -644,6 +649,21 @@ grants…** opens a draft for the current sheet with the operator-allowed grants
 selected. Worker settings support searching the operator's grant catalogue and
 require confirmation before resetting the worker. Python/Ruby manifests can be edited as bundled files;
 environment preparation and per-sheet worker settings are available in Environments… (see below).
+
+Grant changes are carried automatically in `permissions.json` whenever the owner
+exports a saved notebook or its current draft. Export captures the latest book
+and sheet grants, including revocations, without preparing a handoff or saving the
+document again. Imported requests stay inert until the receiving owner selects
+permissions in **Permissions…**. The review opens automatically for unmet requests,
+offers **All / None**, and applies selected grants across sheets while preserving
+existing permissions. Only grants allowed by the server operator can be issued
+through the browser; private operator targets stay out of web permission responses
+and exports by other project members.
+
+**New sheet** lists required package grants with **All / None**, inherited book
+grants and requests that need the operator. The chosen grants remain with the
+sheet draft, survive local draft recovery, and are applied on the ordinary
+**Save notebook** action. Saving and permission review never run cells.
 
 The notebook-core host extension requires libarchive headers and `-larchive`
 (install libarchive through the host package manager when building). Archive
@@ -833,6 +853,8 @@ copies cannot install environments or change worker privileges and keep the
 | GET / POST | /api/projects/:id/environments | Safe generations / explicit saved preparation |
 | GET | /api/projects/:id/environments/:environment | Safe diagnostics |
 | GET / PUT | /api/projects/:id/worker-settings | Read settings / confirmed reset with CAS |
+| GET | /api/projects/:id/permissions | Missing portable and installed-package grants allowed by the operator |
+| GET / PUT | /api/projects/:id/book-worker-settings | Owner-only notebook grants for existing and future sheets |
 | GET | /api/projects/:id/runtime-commands/:command | Durable command status without private payloads |
 
 [Verification](../../docs/evidence/2026-10-30/notebook-web-environments/README.md).
@@ -954,3 +976,11 @@ This applies to test-owned services. Production Core keeps its independent
 lifetime when only the HTTP process restarts.
 
 [Verification](../../docs/evidence/2026-10-31/notebook-web-runtime-observations/README.md).
+
+Notebook search supports Replace and Replace All for editable source and board
+text, including unopened modules. `Ctrl+H` / `Ctrl+Shift+H` open page/notebook
+replacement (`⌘⌥F` / `⌘⇧H` on macOS). Enter in the replacement field replaces
+and selects the next occurrence; Shift+Enter selects the previous one. Edits
+remain in the notebook draft until Save. Board Designer keeps its component
+filter and does not embed notebook search. See the
+[search guide](../../docs/engineering/notebook-search.md).

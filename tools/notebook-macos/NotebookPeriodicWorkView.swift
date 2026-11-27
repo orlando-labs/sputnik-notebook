@@ -46,6 +46,9 @@ struct NotebookPeriodicWorkView: View {
                                     }
                                     Text(run.value ?? run.error ?? "").textSelection(.enabled)
                                         .foregroundStyle(run.ok ? NotebookPalette.ink : NotebookPalette.error)
+                                    if !run.ok, let tab = model.controller(for: board) {
+                                        NotebookGrantRecoveryButton(model: model, tab: tab, message: run.error ?? "")
+                                    }
                                 }.font(.system(.caption, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading)
                                 Divider()
                             }

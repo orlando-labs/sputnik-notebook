@@ -5,7 +5,7 @@ import { BoardHistory } from './board-editor'
 import { formattingError, inlineFormat, insertTable, listFormat, paragraphFormat, readFormatting, renumberLists, replaceSource, replaceText, selectedParagraphs, tableAt, tableChange, type TextContent, type TextRange, type TextStyle } from './rich-text'
 import NotebookTextPreview from './NotebookTextPreview.vue'
 import type { TextVariable } from './text-variables'
-const props = defineProps<{ content: TextContent; label: string; sourceId?: string; readonly?: boolean; disabled?: boolean; variables?: TextVariable[] }>()
+const props = defineProps<{ content: TextContent; label: string; sourceId?: string; readonly?: boolean; disabled?: boolean; variables?: TextVariable[]; revealSearch?: import('./search').SearchNavigation }>()
 const emit = defineEmits<{ change: [value: TextContent] }>()
 const input = ref<HTMLTextAreaElement>(), preview = ref(false), selection = ref<TextRange>({ start: 0, length: 0 }), error = ref(''), history = ref(new BoardHistory()), expected = ref('')
 const buffer = ref(props.content.source), composing = ref(false)
@@ -14,6 +14,12 @@ const invalid = computed(() => formattingError(props.content)), locked = compute
 const currentTable = computed(() => { try { return tableAt(props.content, selection.value.start) } catch { return undefined } })
 const style = computed(() => { try { const range = selectedParagraphs(props.content.source, selection.value)[0]; return readFormatting(props.content).paragraphs?.find(item => range && range.start >= item.start && range.start < item.start + item.length)?.style || 'body' } catch { return 'body' } })
 watch(() => documentJSON(props.content), value => { if (expected.value !== value) history.value = new BoardHistory(); if (!composing.value) buffer.value = props.content.source; expected.value = ''; error.value = '' })
+watch(() => props.revealSearch?.id, async () => {
+  const request = props.revealSearch
+  if (!request || composing.value || request.text !== buffer.value) return
+  preview.value = false; await nextTick()
+  if (input.value) { if (request.focus !== false) input.value.focus({ preventScroll: true }); input.value.setSelectionRange(request.range.start, request.range.end); input.value.scrollIntoView({ block: 'center' }) }
+}, { immediate: true })
 function capture() { if (input.value) selection.value = { start: input.value.selectionStart, length: input.value.selectionEnd - input.value.selectionStart } }
 function commit(value: TextContent, range = selection.value, key = '') {
   const normalized = renumberLists(value, range); value = normalized.content; range = normalized.selection

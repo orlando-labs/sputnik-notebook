@@ -54,14 +54,17 @@ struct NotebookCellComponentsView: View {
                     title: component.title, caption: component.caption ?? "",
                     xLabel: component.x_label ?? "X", yLabel: component.y_label ?? "Y", stroke: component.stroke ?? "#86505f",
                     yMin: component.y_min, yMax: component.y_max, xMin: component.x_min, xMax: component.x_max,
-                    running: running).equatable()
+                    running: running,
+                    appearance: NotebookLiveChartAppearance(rawValue: component.settings.chart_style ?? "") ?? .plain,
+                    shadow: component.shadow ?? false).equatable()
+                staleLabel
             }
-            staleLabel
         case "image":
             let channel = component.image_id ?? component.id
             NotebookImageView(series: model.cellImages(channel, cell: cell, tab: tab) ??
                 NotebookImageSeries(id: channel, caption: "", images: []), carousel: false,
                 mode: component.image_mode ?? "fit", caption: component.caption ?? "",
+                maxImageHeight: component.image_max_height,
                 allowSave: component.image_allow_save ?? true)
             staleLabel
         default: waiting("Component unavailable")
@@ -228,6 +231,7 @@ struct NotebookCellComponentEditor: View {
                     }
                 }
             } else if component.kind == "live_chart" {
+                NotebookChartAppearancePicker(component: $items[index].component)
                 TextField("Channel ID", text: optionalText($items[index].component.chart_id))
                 TextField("X label", text: optionalText($items[index].component.x_label))
                 TextField("Y label", text: optionalText($items[index].component.y_label))
@@ -246,6 +250,8 @@ struct NotebookCellComponentEditor: View {
                 Picker("Sizing", selection: Binding(get: { items[index].component.image_mode ?? "fit" }, set: { items[index].component.image_mode = $0 })) {
                     Text("Fit").tag("fit"); Text("Fill").tag("fill"); Text("Auto height").tag("auto-height")
                 }
+                TextField("Max image height (1–4096 points; empty: unlimited)", value: $items[index].component.image_max_height, format: .number)
+                    .accessibilityIdentifier("cell-image-max-height")
             } else if component.kind == "metric" {
                 TextField("Published variable (empty: result)", text: optionalText($items[index].component.binding))
                 TextField("Unit", text: Binding(get: { items[index].component.p1?.unit ?? "" }, set: { value in

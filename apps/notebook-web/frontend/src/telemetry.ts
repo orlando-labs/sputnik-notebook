@@ -1,4 +1,4 @@
-import type { Figure, LiveChart } from './rich'
+import type { Figure, LiveChart, ProgressItem } from './rich'
 import type { Point, Viewport } from './plot'
 
 export function duration(milliseconds: string) {
@@ -8,7 +8,24 @@ export function duration(milliseconds: string) {
   const tail = `${pad(seconds % 60n)}.${pad(value % 1000n / 10n)}`
   return seconds >= 3600n ? `${seconds / 3600n}:${pad(seconds / 60n % 60n)}:${tail}` : `${pad(seconds / 60n)}:${tail}`
 }
+export function progressDuration(milliseconds: string) {
+  if (!/^\d{1,20}$/.test(milliseconds)) return '—'
+  const seconds = BigInt(milliseconds) / 1000n
+  if (seconds < 60n) return duration(milliseconds)
+  const pad = (part: bigint) => part.toString().padStart(2, '0')
+  const clock = `${pad(seconds / 3600n % 24n)}:${pad(seconds / 60n % 60n)}:${pad(seconds % 60n)}`
+  return seconds >= 86400n ? `${seconds / 86400n}d ${clock}` : clock
+}
 export const progressNumber = (value: number) => Number(value.toPrecision(6)).toString()
+
+export function progressETA(item: ProgressItem, running: boolean): string | null {
+  if (!running || item.done || !Number.isFinite(item.current) || !Number.isFinite(item.total) ||
+      item.current <= 0 || item.total <= item.current || !/^\d{1,20}$/.test(item.elapsed_ms)) return null
+  const elapsed = Number(item.elapsed_ms)
+  const remaining = Math.ceil(elapsed * ((item.total - item.current) / item.current))
+  if (elapsed <= 0 || !Number.isFinite(remaining) || remaining < 0 || remaining >= 2 ** 64) return null
+  return BigInt(remaining).toString()
+}
 
 // Keep first/last and each bucket's extrema, in original order. The CSV always
 // contains every retained point; sampling only bounds the canvas geometry.

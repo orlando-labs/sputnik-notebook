@@ -1,6 +1,7 @@
 #include "notebook/core/execution.h"
 #include "notebook/core/worker/presentation.h"
 #include "notebook/core/worker/grants.h"
+#include "notebook/core/saved_results.h"
 #include <algorithm>
 #include <stdexcept>
 #include <thread>
@@ -179,6 +180,7 @@ bool NotebookExecution::run(ProjectTabs &tabs, ProjectTab &tab, const std::strin
   if (action == "apply") for (std::size_t i = 0; i < tabs.tabs().size(); ++i)
     if (tabs.tabs()[i]->module && tabs.modified(i)) throw std::runtime_error("Save modified module tabs before Apply.");
   auto &session = tab.session;
+  std::map<CellId, std::uint64_t> previous_evaluations;
   if (recover && !runtime_key.empty() && sheets_[runtime_key].interrupted) restart(tab, runtime_key);
   const auto owner = tab.module ? "module:" + tab.module->id : "sheet:" + session.project_sheet_id;
   const auto key = runtime_key.empty() ? owner : runtime_key;
@@ -250,7 +252,7 @@ bool NotebookExecution::run(ProjectTabs &tabs, ProjectTab &tab, const std::strin
     std::vector<std::string> sync_fields{source, session.environment_stale ? "1" : "0"};
     if (tab.module) sync_fields.push_back(session.cells.at(0).source);
     const auto sync = sheet.process->send(Kind::Sync, std::move(sync_fields));
-    (void)receive_snapshot(*sheet.process, sync, *control, false);
+    auto baseline = receive_snapshot(*sheet.process, sync, *control, false);
     if (!tab.module && !session.sheet_import_names.empty()) {
       std::vector<std::string> imports;
       for (const auto &[name, value] : tab.imported_values) {
@@ -258,8 +260,11 @@ bool NotebookExecution::run(ProjectTabs &tabs, ProjectTab &tab, const std::strin
         imports.push_back(value);
       }
       const auto transfer = sheet.process->send(Kind::Transfer, std::move(imports));
-      (void)receive_snapshot(*sheet.process, transfer, *control, false);
+      baseline = receive_snapshot(*sheet.process, transfer, *control, false);
     }
+    // Sync can replace source slots and reset evaluation counters, even in the
+    // same worker. Compare against the synchronized world before dispatch.
+    for (const auto &cell : baseline.cells) previous_evaluations[cell.id] = cell.evaluations;
     std::vector<std::string> deferred;
     for (const auto id : tab.iteration_deferred) deferred.push_back(std::to_string(id));
     const auto request = action == "watch" ? sheet.process->send(Kind::Watch) : action == "inputs" ? sheet.process->send(Kind::Inputs, std::move(deferred)) : action == "apply"
@@ -271,6 +276,10 @@ bool NotebookExecution::run(ProjectTabs &tabs, ProjectTab &tab, const std::strin
     // snapshot even if it was fully received before the main-thread request.
     if (control->forced()) throw ProtocolError("worker terminated by user");
     merge(session, result, sync.request, *control);
+    if (!tab.module && runtime_key.empty()) {
+      try { save_results(tabs.project(), session, previous_evaluations); }
+      catch (const std::exception &) { session.status += " — Could not save previous run results."; }
+    }
     if (action == "apply" && result.environment_error.empty() && !result.environment_stale)
       for (const auto &other : tabs.tabs()) if (!other->module && other.get() != &tab) {
         other->session.environment_stale = true;

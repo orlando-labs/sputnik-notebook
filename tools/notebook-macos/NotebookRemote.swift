@@ -230,6 +230,7 @@ final class NotebookRemoteController: ObservableObject {
     var exportSnapshot: (() async throws -> NotebookRemoteExport)?
     var restoreSnapshot: ((String) async throws -> Void)?
     var importResult: ((String, String, String, Data, Bool) async throws -> Void)?
+    var importSavedResult: ((String, String, Data, [String], Bool) async throws -> Void)?
     var importLive: ((String, Data) async throws -> Void)?
     var importCellInputs: (([String: String]) async throws -> Void)?
     var focusedSheet: (() -> String?)?
@@ -245,6 +246,7 @@ final class NotebookRemoteController: ObservableObject {
     private var syncTimer: Timer?
     private var dirty = 0
     private var pendingEdits = false
+    private var handoffRequestsChanged = false
     private var completed = Set<String>()
     private var remoteHead: String?
     private var revisionDocuments: [String: String] = [:]
@@ -257,6 +259,8 @@ final class NotebookRemoteController: ObservableObject {
     @Published private(set) var supportsResourcePolicy = false
     @Published private(set) var allowsBookPolicyOverrides = false
     private var registryCommand = "runs"
+    private var supportsSavedArtifacts = false
+    private var savedArtifactSignature = ""
     init(executable: String? = nil, storage: URL? = nil) {
         self.executable = executable ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("sputnik-notebook-remote").path
         self.storage = storage ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -380,6 +384,7 @@ final class NotebookRemoteController: ObservableObject {
         generation += 1; timer?.invalidate(); timer = nil; syncTimer?.invalidate(); syncTimer = nil
         if tunnel?.isRunning == true { tunnel?.terminate() }; tunnel = nil
         client = nil; connected = false; busy = false; polling = false; pendingEdits = false
+        supportsSavedArtifacts = false; savedArtifactSignature = ""
         supportsResourcePolicy = false; allowsBookPolicyOverrides = false
         supportsTargetedRestart = false; supportsHistory = false
         missingPackages = []
@@ -450,6 +455,7 @@ final class NotebookRemoteController: ObservableObject {
                             throw NotebookRemoteFailure(status: 422, message: "Update the remote core to enable notebook interface connections.")
                         }
                         registryCommand = (health["capabilities"] as? [String])?.contains("compact_registry") == true ? "registry" : "runs"
+                        supportsSavedArtifacts = (health["capabilities"] as? [String])?.contains("saved_cell_artifacts") == true
                         supportsResourcePolicy = (health["capabilities"] as? [String])?.contains("desktop_policy") == true
                         allowsBookPolicyOverrides = health["allow_book_policy_overrides"] as? Bool == true
                         appliedResourcePolicy = nil
@@ -484,6 +490,7 @@ final class NotebookRemoteController: ObservableObject {
                 }
                 try await applyResourcePolicy(stamp)
                 await refreshDependencyAvailability(stamp)
+                try await capturePermissionRequests(stamp)
                 try check(stamp); busy = false; status = conflict ? "Server revision changed" : "Connected to \(server.name)"
                 startTimer(stamp); onChange?()
             } catch { fail(error, stamp) }
@@ -659,7 +666,7 @@ final class NotebookRemoteController: ObservableObject {
         let editVersion = dirty
         let snapshotValue = try await exportSnapshot(); try check(stamp)
         let exported = snapshotValue.current
-        if !force && binding.exported == exported {
+        if !force && !handoffRequestsChanged && binding.exported == exported {
             pendingEdits = dirty != editVersion
             return
         }
@@ -680,6 +687,7 @@ final class NotebookRemoteController: ObservableObject {
         document.bindings[selected] = binding; remoteHead = revision; conflict = false; recoveryConflict = false; try save()
         cleanCommand(command)
         pendingEdits = dirty != editVersion
+        if dirty == editVersion { handoffRequestsChanged = false }
         if revision != current.revision {
             await refreshDependencyAvailability(stamp)
             try check(stamp)
@@ -729,8 +737,41 @@ final class NotebookRemoteController: ObservableObject {
         status = "Local changes waiting to sync"; onChange?()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
             guard let self else { return }
-            if self.busy { self.edited() } else { self.syncChanged() }
+            if self.busy || self.dependencyOperationActive { self.edited() } else { self.syncChanged() }
         }
+    }
+    func permissionsChanged() {
+        handoffRequestsChanged = true
+        edited()
+    }
+    private func recordPermissionRequests(_ workers: [String: [String]]) throws {
+        guard let local else { return }
+        if try NotebookPermissionRequests.record(workers, in: local) { permissionsChanged() }
+    }
+    @MainActor private func capturePermissionRequests(_ stamp: Int) async throws {
+        guard supportsWorkerGrants, let local, let client, let projectID else { return }
+        var source: String?
+        if let selected, let exported = document.bindings[selected]?.exported,
+           let envelope = try JSONSerialization.jsonObject(with: Data(exported.utf8)) as? [String: Any] {
+            source = envelope["document"] as? String
+        }
+        let contents: Data
+        if let source { contents = Data(source.utf8) }
+        else { contents = try Data(contentsOf: local.appendingPathComponent("project.json")) }
+        let book = try JSONSerialization.jsonObject(with: contents) as? [String: Any]
+        var workers: [String: [String]] = [:]
+        if supportsBookWorkerGrants {
+            let settings = try await client.call(["--command", "book_worker_settings", "--project", projectID]); try check(stamp)
+            if let grants = settings["grants"] as? [String], !grants.isEmpty { workers["@book"] = grants }
+        }
+        for sheet in book?["sheets"] as? [[String: Any]] ?? [] {
+            guard let id = sheet["id"] as? String else { continue }
+            let settings = try await client.call(["--command", "worker_settings", "--project", projectID, "--sheet", id]); try check(stamp)
+            if let grants = settings["own_grants"] as? [String] ?? settings["grants"] as? [String], !grants.isEmpty {
+                workers["sheet:" + id] = grants
+            }
+        }
+        try recordPermissionRequests(workers)
     }
     private func syncChanged() {
         guard connected, !busy, !conflict, remoteCoreUpdateMessage == nil else { return }
@@ -954,8 +995,9 @@ final class NotebookRemoteController: ObservableObject {
         defer { try? FileManager.default.removeItem(at: request) }
         let body: [String: Any] = ["command_id": UUID().uuidString.lowercased(), "base_version": settings.version, "grants": grants]
         try Self.write(try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]), to: request)
-        _ = try await client.call(["--command", "configure_book_worker", "--project", projectID, "--request-file", request.path])
+        let configured = try await client.call(["--command", "configure_book_worker", "--project", projectID, "--request-file", request.path])
         try check(stamp)
+        try recordPermissionRequests(["@book": configured["grants"] as? [String] ?? grants])
         for runtime in runtimes { if let sheet = runtime["sheet_id"] as? String { onResultReset?(sheet) } }
         try await refresh(stamp); try check(stamp)
         status = "Notebook permissions updated · Applies to current and future sheets"
@@ -1017,8 +1059,9 @@ final class NotebookRemoteController: ObservableObject {
             "runtime_epoch": settings.runtime_epoch.map { $0 as Any } ?? NSNull(), "grants": grants,
             "environment_directory": environmentDirectory]
         try Self.write(try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]), to: request)
-        _ = try await client.call(["--command", "configure_worker", "--project", projectID, "--sheet", sheet, "--request-file", request.path])
+        let configured = try await client.call(["--command", "configure_worker", "--project", projectID, "--sheet", sheet, "--request-file", request.path])
         try check(stamp)
+        try recordPermissionRequests(["sheet:" + sheet: configured["own_grants"] as? [String] ?? grants])
         onResultReset?(sheet)
         try await refresh(stamp); try check(stamp)
         status = "Worker settings updated · Run starts a fresh runtime"
@@ -1106,6 +1149,29 @@ final class NotebookRemoteController: ObservableObject {
                     try check(stamp); completed.insert(run.id)
                 }
             }
+            if supportsSavedArtifacts, let sheet = focusedSheet?() {
+                let heads = (registry["saved_artifacts"] as? [[String: Any]] ?? []).filter { $0["owner"] as? String == sheet }
+                let signature = sheet + ":" + String(data: try JSONSerialization.data(withJSONObject: ["heads": heads, "resets": resetEpochs.sorted()], options: [.sortedKeys]), encoding: .utf8)!
+                if signature != savedArtifactSignature {
+                    try await importSavedResult?(sheet, "", Data(), [], true); try check(stamp)
+                    let grouped = Dictionary(grouping: heads, by: { $0["run"] as? String ?? "" })
+                    for run in grouped.keys.sorted() where !run.isEmpty {
+                        let output = try cache(run + "." + UUID().uuidString.lowercased() + ".saved.bin")
+                        defer { try? FileManager.default.removeItem(at: output) }
+                        _ = try await client.call(["--command", "presentation", "--run-id", run, "--output", output.path]); try check(stamp)
+                        let record = try await client.call(["--command", "status", "--run-id", run]); try check(stamp)
+                        var source = record["execution_document"] as? String
+                        if source == nil, let revision = grouped[run]?.first?["revision"] as? String {
+                            let document = try await client.call(["--command", "document", "--project", binding.project, "--revision", revision]); try check(stamp)
+                            source = document["document"] as? String
+                        }
+                        guard let source else { throw NotebookRemoteFailure(status: 0, message: "Saved execution document is missing.") }
+                        let previous = !runs.contains { $0.id == run && !resetEpochs.contains($0.epoch) }
+                        try await importSavedResult?(sheet, source, Data(contentsOf: output), grouped[run]?.compactMap { $0["cell"] as? String } ?? [], previous); try check(stamp)
+                    }
+                    savedArtifactSignature = signature
+                }
+            }
         } catch let error as NotebookRemoteFailure where error.status == 404 && binding.revision == nil {
             remoteHead = nil; runs = []; runtimes = []; resetEpochs = []
         }
@@ -1120,6 +1186,23 @@ final class NotebookRemoteController: ObservableObject {
         Task { @MainActor in
             do {
                 _ = try await client.call(["--command", "checkout", "--project", project, "--revision", revision, "--directory", destination.path]); try check(stamp)
+                if supportsWorkerGrants {
+                    // A checkout carries requests for review on the next host,
+                    // never that host's authorization or environment paths.
+                    var requests = NotebookPermissionRequests()
+                    if supportsBookWorkerGrants {
+                        let settings = try await client.call(["--command", "book_worker_settings", "--project", project]); try check(stamp)
+                        requests.workers["@book"] = settings["grants"] as? [String] ?? []
+                    }
+                    let data = try Data(contentsOf: destination.appendingPathComponent("project.json"))
+                    let document = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    for sheet in document?["sheets"] as? [[String: Any]] ?? [] {
+                        guard let id = sheet["id"] as? String else { continue }
+                        let settings = try await client.call(["--command", "worker_settings", "--project", project, "--sheet", id]); try check(stamp)
+                        requests.workers["sheet:" + id] = settings["own_grants"] as? [String] ?? settings["grants"] as? [String] ?? []
+                    }
+                    try requests.write(to: destination)
+                }
                 var state = NotebookRemoteDocument(); state.selected = selected
                 state.bindings[selected] = NotebookRemoteBinding(project: project, revision: revision)
                 try Self.write(try JSONEncoder().encode(state), to: destination.appendingPathComponent(".sputnik/remote.json"))

@@ -70,6 +70,7 @@ private enum ImageTests {
             let autoNarrow = NSHostingView(rootView: NotebookImageView(series: series, carousel: false, mode: "auto-height").frame(width: 240))
             try check(abs(autoWide.fittingSize.height - autoNarrow.fittingSize.height - 120) < 30,
                       "auto-height grows with width while preserving aspect ratio")
+            try await checkHeightLimits(window: window, output: output)
             let opened = await withCheckedContinuation { continuation in
                 model.open(url: root.appendingPathComponent("Images.sputnikbook"), create: true) { continuation.resume(returning: $0) }
             }
@@ -96,12 +97,14 @@ private enum ImageTests {
             try check(jpegRan && publishedJPEG?.width == 240 && publishedJPEG?.height == 120 && publishedJPEG?.image() != nil,
                       "real JPEG header inference, VM publication and native decode")
             let board = NotebookBoard(id: "images", title: "Image components", sheet: "main", columns: 2, components: [
-                NotebookBoardComponent(id: "cover", kind: "image", title: "Image", image_id: "cover", image_mode: "fit", row: "media", span: 6),
+                NotebookBoardComponent(id: "cover", kind: "image", title: "Image", image_id: "cover", image_mode: "fit", image_max_height: 32, row: "media", span: 6),
                 NotebookBoardComponent(id: "gallery", kind: "image_carousel", title: "Image Carousel", image_id: "gallery", image_mode: "auto-height", caption: "Default series caption",
+                                       image_max_height: 128,
                                        image_allow_save: true, image_allow_load: true, image_allow_read: true, row: "media", span: 6)
             ], rows: [NotebookBoardRow(id: "media")])
             let saved = await withCheckedContinuation { continuation in model.saveBoard(board) { continuation.resume(returning: $0) } }
             try check(saved && model.snapshot?.boards?.first?.components.last?.image_mode == "auto-height", "designer properties persist")
+            try check(model.snapshot?.boards?.first?.components.map(\.image_max_height) == [32, 128], "image height limits persist for both components")
             try check(model.snapshot?.boards?.first?.components.last?.image_allow_save == true &&
                       model.snapshot?.boards?.first?.components.last?.image_allow_load == true &&
                       model.snapshot?.boards?.first?.components.last?.image_allow_read == true, "all three access settings persist")
@@ -152,6 +155,39 @@ private enum ImageTests {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { throw ImageFailure(message: "mouse event missing") }
             window.sendEvent(event)
+        }
+    }
+    @MainActor private static func checkHeightLimits(window: NSWindow, output: URL?) async throws {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for y in 0..<32 { for x in 0..<32 {
+            let offset = y * bitmap.bytesPerRow + x * 4
+            bitmap.bitmapData![offset] = 255; bitmap.bitmapData![offset + 1] = 0
+            bitmap.bitmapData![offset + 2] = 0; bitmap.bitmapData![offset + 3] = 255
+        } }
+        let panel = NotebookFigurePanel(mime: "image/png", caption: "", width: 32, height: 32,
+            data: bitmap.representation(using: .png, properties: [:])!)
+        let series = NotebookImageSeries(id: "tiny", caption: "", images: [panel, panel])
+        for mode in ["fit", "fill", "auto-height"] {
+            for carousel in [false, true] {
+                let view = NSHostingView(rootView: NotebookImageView(series: series, carousel: carousel, mode: mode,
+                    cellHeight: 420, maxImageHeight: 128).padding(20).frame(width: 480).background(NotebookPalette.card))
+                window.contentView = view; window.setContentSize(NSSize(width: 480, height: 480))
+                try await Task.sleep(nanoseconds: 120_000_000); view.layoutSubtreeIfNeeded()
+                if let output { try snapshot(view, path: output.appendingPathComponent("limited-\(mode)-\(carousel).png")) }
+                let rendered = NSBitmapImageRep(data: try snapshotBytes(view))!
+                var left = rendered.pixelsWide, right = -1, top = rendered.pixelsHigh, bottom = -1
+                for y in 0..<rendered.pixelsHigh { for x in 0..<rendered.pixelsWide {
+                    if let color = rendered.colorAt(x: x, y: y),
+                       color.redComponent > 0.95, color.greenComponent < 0.05, color.blueComponent < 0.05 {
+                        left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
+                    }
+                } }
+                let scale = Double(rendered.pixelsWide) / view.bounds.width
+                let width = Double(right - left + 1) / scale, height = Double(bottom - top + 1) / scale
+                try check(abs(width - 128) <= 1 && abs(height - 128) <= 1,
+                          "32×32 \(carousel ? "carousel" : "image") stays at 128×128 in \(mode), got \(width)×\(height)")
+            }
         }
     }
     @MainActor private static func trainingPreview(project: URL, worker: String, window: NSWindow, output: URL) async throws {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { BoardComponent, NotebookBoard } from './boards'
 import { referenceID } from './boards'
 import type { NotebookDocument } from './notebook'
@@ -6,13 +7,14 @@ import { newId } from './notebook'
 import { allBoardComponents } from './board-execution'
 import type { ActionArgument } from './inputs'
 const props = defineProps<{ component: BoardComponent; board: NotebookBoard; document: NotebookDocument }>()
+const modules = computed(() => [...(props.document.modules || [])].sort((a, b) => a.id.toLowerCase() < b.id.toLowerCase() ? -1 : a.id.toLowerCase() > b.id.toLowerCase() ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 function argumentMode(arg: ActionArgument, value: string) { if (value === 'input') { arg.input = props.document.inputs?.[0]?.id || ''; delete arg.value_json } else { delete arg.input; arg.value_json = '0' } }
 function number(key: string, event: Event) { const value = (event.target as HTMLInputElement).value; if (value === '') delete props.component[key]; else props.component[key] = Number(value) }
 function moveArg(index: number) { const args = props.component.p1!.arguments!; [args[index - 1], args[index]] = [args[index]!, args[index - 1]!] }
 </script>
 <template>
   <template v-if="component.kind === 'action' || component.kind === 'periodic_work'">
-    <label>Notebook module<select v-model="component.module_id" aria-label="Notebook module"><option value="">Choose module…</option><option v-if="component.module_id && !document.modules?.some(module => module.id === component.module_id)" :value="component.module_id">{{ component.module_id }} · unavailable</option><option v-for="module in document.modules || []" :key="module.id" :value="module.id">{{ module.id }}</option></select></label>
+    <label>Notebook module<select v-model="component.module_id" aria-label="Notebook module"><option value="">Choose module…</option><option v-if="component.module_id && !document.modules?.some(module => module.id === component.module_id)" :value="component.module_id">{{ component.module_id }} · unavailable</option><option v-for="module in modules" :key="module.id" :value="module.id">{{ module.id }}</option></select></label>
     <label>Exported function<input v-model="component.function" aria-label="Exported function" maxlength="128"></label>
     <template v-if="component.kind === 'action'">
       <p class="source-note">Arguments freeze accepted project parameters and scalar constants when Run is pressed. Positional arguments precede named arguments.</p>

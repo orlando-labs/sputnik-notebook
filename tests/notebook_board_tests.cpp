@@ -40,10 +40,11 @@ static void presentation_component_tests(const std::filesystem::path &root) {
   auto board = parse_project_board(R"({"id":"presentation","title":"Presentation","sheet":"main","rows":[{"id":"notes"},{"id":"outputs","height":180}],"components":[
     {"id":"note","kind":"rich_text","title":"Note","row":"notes","span":12,"text_mode":"richtext","text_content":{"source":"Answer: {{value}}","formatting":{"version":1,"runs":[{"start":0,"length":6,"style":"heading1"}]}},"future":12345678901234567890},
     {"id":"inspect","kind":"result","title":"Result","cell":"2","row":"outputs","span":8},
-    {"id":"progress","kind":"progress","title":"Progress","cell":"2","row":"outputs","span":4,"progress_id":"training"}
+    {"id":"progress","kind":"progress","title":"Progress","cell":"2","row":"outputs","span":4,"progress_id":"training","show_eta":true}
   ]})");
   doc.boards = {board};
   auto roundtrip = parse_project_document(serialize_project_document(doc));
+  check(roundtrip.boards[0].components[2].extra.at("show_eta") == "true", "progress ETA visibility roundtrips");
   check(roundtrip.boards[0].components.size() == 3 &&
         roundtrip.boards[0].components[0].extra.at("text_content") == board.components[0].extra.at("text_content"),
         "shared text source/formatting and explicit result/progress layout roundtrip");
@@ -60,14 +61,18 @@ static void presentation_component_tests(const std::filesystem::path &root) {
   rejects([&] { serialize_project_document(bad); }, "inspector requires a source cell");
   bad = doc; bad.boards[0].components[2].extra["progress_id"] = "42";
   rejects([&] { serialize_project_document(bad); }, "progress channel must be text");
+  bad = doc; bad.boards[0].components[2].extra["show_eta"] = "\"true\"";
+  rejects([&] { serialize_project_document(bad); }, "progress ETA visibility must be boolean");
   const auto project = create_project(root / "Presentation.sputnikbook", doc);
   ProjectTabs tabs(project);
   board.components[0].extra["text_mode"] = "\"markdown\"";
   board.components[0].extra["text_content"] = R"({"source":"# Answer\n\n{{value}}"})";
   board.components[0].extra.erase("future");
   board.components[2].extra.erase("progress_id");
+  board.components[2].extra["show_eta"] = "false";
   tabs.save_board(board);
   const auto saved = load_project(project.directory).document.boards[0];
+  check(saved.components[2].extra.at("show_eta") == "false", "disabling ETA survives board save");
   check(saved.components[0].extra.at("text_mode") == "\"markdown\"" &&
         !parse_project_text_content(saved.components[0].extra.at("text_content")).formatting.size() &&
         saved.components[0].extra.at("future") == "12345678901234567890" &&
@@ -374,6 +379,16 @@ int main(int argc, char **argv) {
     check(decoded.version == 2 && decoded.boards.size() == 1 && decoded.inputs.size() == 3, "v2 roundtrip");
     check(std::get<bool>(decoded.inputs[1].initial), "true must survive JSON roundtrip");
     check(serialize_project_document(decoded) == encoded, "stable v2 serialization");
+    for (const auto value : {"true", "false"}) {
+      auto shadow = doc; shadow.boards[0].components[3].extra["shadow"] = value;
+      const auto saved = parse_project_document(serialize_project_document(shadow));
+      check(saved.boards[0].components[3].extra.at("shadow") == value,
+            "live chart shadow roundtrips on and off");
+    }
+    for (const auto value : {"1", "\"true\"", "null"}) {
+      auto bad = doc; bad.boards[0].components[3].extra["shadow"] = value;
+      rejects([&] { serialize_project_document(bad); }, "live chart shadow requires Bool");
+    }
     check(!decoded.boards[0].rows, "legacy boards remain unchanged on opening");
     auto row_doc = doc;
     auto &row_board = row_doc.boards[0];

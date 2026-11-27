@@ -89,19 +89,23 @@ enum NotebookPalette {
                 blue: Double(hex & 255) / 255, alpha: 1)
     }
 
-    // Preserve every existing Sputnik light/dark color exactly.
+    // Default UI and editor colors, mirrored by the web palette.
     private static let original: [String: (UInt32, UInt32)] = [
         "canvas": (0xe2e2da, 0x2a2a35), "sidebar": (0xdad1d2, 0x35313c),
-        "surface": (0xedede6, 0x22222c), "editor": (0xf7f7f2, 0x22222c),
+        "surface": (0xedede6, 0x22222c), "editor": (0xfafaf6, 0x2c2c37),
         "rule": (0xbdbbc0, 0x4b4855), "ink": (0x2a2a35, 0xe2e2da),
         "slate": (0x4d4b55, 0xd1cdd5), "muted": (0x64616a, 0xb9b6c2),
         "accent": (0x86505f, 0xd3a2b0), "selection": (0xb98391, 0xb98391),
         "error": (0x9a4556, 0xe6a0af), "success": (0x54594d, 0xcacbb5),
         "category.layout": (0x7e4054, 0xd6a0b2), "category.controls": (0x87512c, 0xe4b587),
         "category.annotations": (0x596044, 0xc3c9a0), "category.services": (0x75516d, 0xc9a8c0),
-        "syntax.type": (0x4a5268, 0xbfc1d4), "syntax.number": (0x86523e, 0xd7b1a1),
-        "syntax.string": (0x54594d, 0xcacbb5), "syntax.comment": (0x686570, 0xa6a1b0),
-        "syntax.variable": (0x7d536b, 0xc4a4b3), "syntax.operator": (0x555460, 0xb9b6c2)
+        "syntax.keyword": (0x984660, 0xe2a0ba),
+        "syntax.argument": (0x236d78, 0x93cbd4),
+        "syntax.symbol": (0x76539d, 0xc6adeb),
+        "syntax.call": (0x526574, 0xb4c0cc),
+        "syntax.type": (0x465f99, 0xa7bdf0), "syntax.number": (0x94502c, 0xe9b183),
+        "syntax.string": (0x4b7038, 0xb5d293), "syntax.comment": (0x6f687c, 0xaca2bb),
+        "syntax.variable": (0x8a4b83, 0xd4a2d0), "syntax.operator": (0x55556b, 0xb9b8cf)
     ]
 
     private static let palettes: [NotebookColorPreset: [[String: UInt32]]] =
@@ -119,7 +123,7 @@ enum NotebookPalette {
             case "topBar", "sidebarSelection": role = "surface"
             case "textSelectionBackground": role = "selection"
             case "textSelectionForeground": role = "ink"
-            case "syntax.keyword", "caret": role = "accent"
+            case "caret": role = "accent"
             default: role = name
             }
             let color = native(palettes[preset]![dark ? 1 : 0][role]!)
@@ -149,8 +153,10 @@ enum NotebookPalette {
         case "category.controls", "syntax.number": color = .systemOrange
         case "category.services", "syntax.type": color = .systemPurple
         case "syntax.keyword": color = .controlAccentColor
-        case "syntax.comment": color = .secondaryLabelColor
+        case "syntax.comment", "syntax.call": color = .secondaryLabelColor
         case "syntax.variable": color = .systemTeal
+        case "syntax.argument": color = .systemCyan
+        case "syntax.symbol": color = .systemIndigo
         default: preconditionFailure("Unknown system color role: \(name)")
         }
         var resolved: NSColor!
@@ -218,22 +224,21 @@ enum NotebookPalette {
         // Navigation needs a distinct lightness, even with a restrained tint.
         let sidebar = mix(mix(canvas, accent, 0.025), ink, 0.12)
         let surface = mix(canvas, 0xffffff, dark ? 0.025 : 0.28)
-        let editor = dark ? mix(canvas, 0, 0.12) : mix(canvas, 0xffffff, 0.65)
+        let editor = mix(canvas, 0xffffff, dark ? 0.035 : 0.78)
         let backgrounds = [canvas, sidebar, surface, editor]
         func text(_ value: UInt32) -> UInt32 { readable(value, on: backgrounds, toward: ink) }
-        let secondary = swatches.count > 3 ? swatches[3] : mix(accent, ink, 0.25)
-        let tertiary = swatches.count > 4 ? swatches[4] : mix(paper, accent, 0.5)
         var colors: [String: UInt32] = [
             "canvas": canvas, "sidebar": sidebar, "surface": surface, "editor": editor,
             "rule": mix(canvas, ink, 0.28), "ink": text(ink),
             "slate": text(mix(ink, canvas, 0.12)), "muted": text(mix(ink, canvas, 0.28)),
-            "accent": text(accent), "selection": accent,
-            "syntax.type": text(secondary), "syntax.number": text(tertiary),
-            "syntax.string": text(mix(accent, paper, 0.25)),
-            "syntax.comment": text(mix(ink, canvas, 0.35)),
-            "syntax.variable": text(mix(accent, secondary, 0.5)),
-            "syntax.operator": text(mix(ink, canvas, 0.20))
+            "accent": text(accent), "selection": accent
         ]
+        // Keep token families distinct, with a small tint from each preset.
+        // Syntax only needs contrast against the editor, preserving its hue.
+        for (name, pair) in original where name.hasPrefix("syntax.") {
+            let candidate = mix(dark ? pair.1 : pair.0, accent, 0.12)
+            colors[name] = readable(candidate, on: [editor], toward: ink)
+        }
         // Keep semantic category/error colors, adjusted for each new surface.
         for name in ["error", "success", "category.layout", "category.controls", "category.annotations", "category.services"] {
             let pair = original[name]!
@@ -290,6 +295,9 @@ enum NotebookPalette {
     }
 
     static let syntaxKeyword = adaptive("syntax.keyword")
+    static let syntaxArgument = adaptive("syntax.argument")
+    static let syntaxSymbol = adaptive("syntax.symbol")
+    static let syntaxCall = adaptive("syntax.call")
     static let syntaxType = adaptive("syntax.type")
     static let syntaxNumber = adaptive("syntax.number")
     static let syntaxString = adaptive("syntax.string")

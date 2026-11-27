@@ -11,7 +11,7 @@ export interface BoardRow { id: string; height?: number; [key: string]: unknown 
 export interface BoardPanel { id: string; title: string; rows: BoardRow[]; components: BoardComponent[]; [key: string]: unknown }
 export interface BoardComponent extends CellComponent {
   cell?: unknown; row?: string; span?: number; h_align?: string; v_align?: string; panels?: BoardPanel[]
-  split_axis?: string; split_fraction?: number; split_min?: number; progress_id?: string; stopwatch_id?: string
+  split_axis?: string; split_fraction?: number; split_min?: number; progress_id?: string; stopwatch_id?: string; show_eta?: boolean
   text_content?: { source: string; formatting?: unknown }; text_mode?: string
   image_items?: unknown[]
   module_id?: string; function?: string; period_seconds?: number; timing?: string; retention?: string; tail_limit?: number
@@ -20,6 +20,7 @@ export interface BoardComponent extends CellComponent {
 }
 export interface NotebookBoard { id: string; title: string; sheet: string; columns: number; rows?: BoardRow[]; components: BoardComponent[]; [key: string]: unknown }
 export interface BoardContext {
+  searchNavigation?: import('./search').SearchNavigation
   projectId?: string; savedRevision?: string
   packageDepth?: number
   observation?: { result?: RunResult; stale: boolean; connected: boolean; status: string; needsRestart: boolean; state?: string; epoch?: string; resources?: ResourceStatus }
@@ -69,5 +70,6 @@ export function boardPresentation(component: BoardComponent, context: BoardConte
   result.rich.telemetry_stale = used.some(item => item.rich.telemetry_stale)
   result.rich.rich_stale = used.some(item => item.rich.rich_stale && !item.running)
   result.stale = used.some(item => item.stale)
+  result.previous_run = used.some(item => item.previous_run)
   return result
 }

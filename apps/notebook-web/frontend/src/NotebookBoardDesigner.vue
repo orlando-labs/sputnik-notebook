@@ -6,14 +6,16 @@ import { documentJSON, parseDocumentJSON } from './document-json'
 import { emptyPresentation, isBoardService, type NotebookBoard, type BoardComponent, type BoardContext } from './boards'
 import { BoardHistory, addComponent, addPanel, addRow, boardCounts, boardError, boardTools, cloneBoard, designBoard, duplicateComponent, freeColumns, gridAt, moveComponent, newBoard, type GridPath } from './board-editor'
 import { packageColor, packageDefinition, type ComponentProvider, type PackageComponent } from './package-components'
+import type { SearchOrigin } from './search'
 import NotebookBoardInspector from './NotebookBoardInspector.vue'
 import NotebookBoardView from './NotebookBoardView.vue'
 const props = defineProps<{ document: NotebookDocument; disabled: boolean; providers: ComponentProvider[]; projectId?: string }>()
-const emit = defineEmits<{ commit: [board: NotebookBoard, original: string | null]; dirty: [value: boolean] }>()
+const emit = defineEmits<{ commit: [board: NotebookBoard, original: string | null]; dirty: [value: boolean]; searchDraft: [value: NotebookBoard | null] }>()
 const dialog = ref<HTMLDialogElement>(), draft = ref<NotebookBoard | null>(null), path = ref<GridPath>([]), selectedRow = ref(''), selectedComponent = ref('')
 const original = ref<string | null>(null), initial = ref(''), error = ref(''), query = ref(''), category = ref('Controls'), span = ref(6), preview = ref(false), history = ref(new BoardHistory())
 const ignore = ref(''), focusKey = ref(''), dropRow = ref('')
 let sourceDocument: NotebookDocument | null = null, dragSession = '', dragged = ''
+watch(draft, value => emit('searchDraft', value), { deep: true })
 const serialized = computed(() => draft.value ? documentJSON(draft.value) : '')
 const changed = computed(() => !!draft.value && (original.value === null || serialized.value !== initial.value))
 const grid = computed(() => draft.value ? gridAt(draft.value, path.value) : { rows: [], components: [] })
@@ -125,7 +127,7 @@ function shortcut(event: KeyboardEvent) {
   if (!['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName) && ['z', 'y'].includes(event.key.toLowerCase())) { event.preventDefault(); restore(event.key.toLowerCase() === 'z' && !event.shiftKey) }
 }
 onUnmounted(() => emit('dirty', false))
-defineExpose({ show, isOpen: () => !!dialog.value?.open })
+defineExpose({ show, isOpen: () => !!dialog.value?.open, reveal: (origin: SearchOrigin) => { path.value = origin.panelPath.map(item => ({ component: item.componentId, panel: item.panelId })); selectedComponent.value = origin.componentId || ''; preview.value = false } })
 </script>
 <template>
   <dialog ref="dialog" class="notebook-dialog board-designer" aria-labelledby="board-designer-title" @cancel.prevent="close" @keydown="shortcut" @focusin="focusKey = ($event.target as HTMLElement).getAttribute('aria-label') || ''">

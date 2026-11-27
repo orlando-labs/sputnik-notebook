@@ -292,6 +292,15 @@ sampling/aggregation and display downsampling are separate policies.
 
 ## Independent `progressbar` package
 
+The source checkout lives at `../progressbar`, independently of the SDK, in
+the public [progressbar repository](https://github.com/orlando-labs/progressbar).
+Version 0.2.0 adds `show_eta: true` for console output and `bar.eta` in seconds.
+Notebook board components have a separate saved boolean `show_eta` (default
+false), exposed as **Show ETA** in the macOS and web inspectors. Their estimate
+uses the receiver's elapsed milliseconds and average completion rate. Unknown
+totals, no completed work, stopped runs and finished bars suppress the estimate.
+The five-argument `notebook.progress` hook remains compatible with older packages.
+
 Desired public syntax:
 
 ```sputnik

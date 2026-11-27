@@ -16,7 +16,8 @@ int main() {
   sputnik::runtime::RuntimeWorld world(plain.module);
   const auto outside = world.execute(plain.module.init.entry_code_id);
   require(outside.ok() && outside.value.is_bool() && !outside.value.as_bool(), "outside notebook selects console receiver");
-  std::ifstream file(SPUTNIK_SOURCE_ROOT "/packages/progressbar/src/progressbar.s");
+  std::ifstream file(SPUTNIK_SOURCE_ROOT "/../progressbar/src/progressbar.s");
+  require(file.good(), "standalone progressbar checkout is available next to Sputnik");
   const std::string package_source((std::istreambuf_iterator<char>(file)), {});
   auto console = compile_source_text(package_source +
       "\nconsole_probe = ProgressBar(total: 3, desc: \"console regression\", throttle: 0)\nconsole_probe.inc!(2)\nconsole_probe.end\nconsole_probe.current\n",
@@ -40,7 +41,7 @@ int main() {
   char pattern[] = "/tmp/sputnik-progress-XXXXXX";
   const auto root = mkdtemp(pattern); require(root, "temporary project");
   auto doc = make_project_document("Progress package"); doc.version = 3;
-  doc.dependencies.push_back({std::filesystem::canonical(SPUTNIK_SOURCE_ROOT "/packages/progressbar").string(), false, {}});
+  doc.dependencies.push_back({std::filesystem::canonical(SPUTNIK_SOURCE_ROOT "/../progressbar").string(), false, {}});
   doc.sheets[0].cells.resize(1);
   auto project = create_project(std::filesystem::path(root) / "Progress.sputnikbook", doc);
   ProjectTabs tabs(project);
@@ -54,9 +55,9 @@ int main() {
     return cell;
   };
   const auto &first = run(
-      "p = ProgressBar(total: 10, id: \"explicit\", throttle: 10)\n"
+      "p = ProgressBar(total: 10, id: \"explicit\", throttle: 10, show_eta: true)\n"
       "p.inc!(5)\np.inc!()\np.end\np.end\n"
-      "values = [1, 2, 3].with_progress(id: \"each\", throttle: 0).each |n|: n * 2\n"
+      "values = [1, 2, 3].with_progress(id: \"each\", throttle: 0, show_eta: true).each |n|: n * 2\n"
       "p.current == 6 and values == [1, 2, 3]\n", true);
   require(first.result == "true" && first.progress.size() == 2, "package and collection adapter execute");
   require(first.progress[0].done && first.progress[0].current == 6 && first.progress[0].total == 10,

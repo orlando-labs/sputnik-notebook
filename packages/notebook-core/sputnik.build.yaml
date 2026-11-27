@@ -19,6 +19,8 @@ files:
   - "src/notebook/core/storage.s"
   - "src/notebook/core/policy.s"
   - "native/host.cpp"
+  - "native/search.cpp"
+  - "include/notebook/core/search.h"
   - "native/process.cpp"
   - "native/protocol.cpp"
   - "native/presentation.cpp"
@@ -42,12 +44,14 @@ native_extensions:
         - "archive"
       sources:
         - "native/host.cpp"
+        - "native/search.cpp"
         - "native/process.cpp"
         - "native/protocol.cpp"
         - "native/presentation.cpp"
         - "native/bundle.cpp"
       headers:
         - "include/notebook/core/worker/process.h"
+        - "include/notebook/core/search.h"
         - "include/notebook/core/worker/protocol.h"
         - "include/notebook/core/worker/presentation.h"
         - "include/notebook/core/worker/environment.h"

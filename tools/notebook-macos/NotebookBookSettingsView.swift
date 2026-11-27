@@ -22,9 +22,11 @@ struct NotebookBookSettingsView: View {
                 .accessibilityIdentifier("notebook-manage-dependencies")
             Toggle("Keep results from the previous run", isOn: $retainResults)
                 .accessibilityIdentifier("notebook-retain-cell-results")
-            Text("Keep the last successful cell result available for inspection while editing or running again, including after an error. Previous results are labelled and cleared when the notebook or worker restarts.")
+            Text("Save the last successful cell outputs, charts, images and metrics in this notebook. Restore them as previous-run results when reopening, including after a worker restart. Opening never executes code or restores runtime variables.")
                 .font(.callout).foregroundStyle(NotebookPalette.muted)
-            Text("This option is saved in this sputnikbook. Result snapshots stay in memory.")
+            Text(model.remote.isSelected
+                 ? "Remote snapshots are retained on the execution server. Turning this off clears their saved-output references when the notebook is synchronized."
+                 : "Snapshots are stored in .notebook-results (up to 128 MiB per sheet and 256 MiB per notebook). Turning this off removes saved snapshots.")
                 .font(.caption).foregroundStyle(NotebookPalette.muted)
             Divider()
             Text("Resource Limits for This Notebook").font(.headline)

@@ -1,5 +1,6 @@
 #include "notebook/core/notebook.h"
 #include "notebook/core/execution.h"
+#include "notebook/core/saved_results.h"
 #include "notebook/core/worker/grants.h"
 #include "notebook/renderers.h"
 #include "frontend/lexer/lexer.h"
@@ -39,6 +40,8 @@ struct SputnikNotebook {
   std::unique_ptr<NotebookExecution> execution;
   // Service runtimes never become editable sheets or persistent document cells.
   std::map<std::string, std::unique_ptr<ProjectTab>> periodic;
+  mutable std::map<std::string, sputnik::notebook::SavedResults> saved_results;
+  mutable std::map<std::string, std::filesystem::file_time_type> saved_result_dates;
 };
 struct SputnikNotebookControl { std::shared_ptr<NotebookExecutionControl> value; };
 
@@ -393,6 +396,7 @@ void append_displays(std::string *out, const std::vector<sputnik::runtime::Noteb
     out->append(",\"height\":" + std::to_string(display.height));
     out->append(",\"data\":"); append_json_string(out, display_base64(display.bytes));
     out->append(",\"plot_scene\":"); append_json_string(out, display.plot_scene);
+    out->append(",\"shadow\":"); append_bool(out, display.shadow);
     out->push_back('}');
   }
   out->push_back(']');
@@ -575,6 +579,45 @@ void append_cell(std::string *out, const Cell &cell) {
   out->append("]}");
 }
 
+const sputnik::notebook::SavedResults *saved_results(const SputnikNotebook &notebook, const ProjectTab &tab) {
+  if (tab.module || !sputnik::notebook::retains_results(notebook.tabs.project().document)) return nullptr;
+  const auto owner = "sheet:" + tab.session.project_sheet_id;
+  if (notebook.external) {
+    const auto found = notebook.saved_results.find(owner);
+    return found == notebook.saved_results.end() ? nullptr : &found->second;
+  }
+  const auto file = notebook.tabs.project().directory / ".notebook-results" / (sputnik::lexer::sha256_hex(owner) + ".bin");
+  try {
+    const auto date = std::filesystem::last_write_time(file);
+    const auto previous = notebook.saved_result_dates.find(owner);
+    if (previous == notebook.saved_result_dates.end() || previous->second != date) {
+      notebook.saved_results[owner] = sputnik::notebook::read_saved_results(notebook.tabs.project().directory, owner);
+      notebook.saved_result_dates[owner] = date;
+    }
+    return &notebook.saved_results.at(owner);
+  } catch (...) { return nullptr; } // An unreadable cache never prevents source-only opening.
+}
+
+Cell display_cell(const Cell &current, const sputnik::notebook::worker::CellPresentation &saved) {
+  auto cell = current;
+  cell.result = saved.result; cell.result_format = saved.result_format;
+  cell.locals = saved.locals;
+  const bool attempted = !current.ok && current.evaluations != 0;
+  if (!attempted || current.displays.empty()) cell.displays = saved.displays;
+  if (current.output_events.empty()) cell.output_events = saved.output;
+  if (!attempted || current.progress.empty()) cell.progress = saved.progress;
+  if (!attempted || current.charts.empty()) cell.charts = saved.charts;
+  if (!attempted || current.images.empty()) cell.images = saved.images;
+  if (!attempted || current.audio.empty()) cell.audio = saved.audio;
+  cell.audio_controls.clear();
+  if (!attempted || current.stopwatches.empty()) cell.stopwatches = saved.stopwatches;
+  if (!attempted || !current.elapsed_ms) cell.elapsed_ms = saved.elapsed_ms;
+  if (!attempted || !current.environment_rebuild_ms) cell.environment_rebuild_ms = saved.environment_rebuild_ms;
+  cell.dirty = true;
+  if (current.error.empty()) cell.ok = saved.ok;
+  return cell;
+}
+
 std::string snapshot_json(const SputnikNotebook &notebook) {
   const sputnik::notebook::LoadedProject &project = notebook.tabs.project();
   const TabList &tabs = notebook.tabs.tabs();
@@ -592,6 +635,10 @@ std::string snapshot_json(const SputnikNotebook &notebook) {
   out.append(",\"resource_policy\":");
   const auto policy = project.document.extra.find("resource_policy");
   out.append(policy == project.document.extra.end() ? "{}" : policy->second);
+  if (const auto bookmarks = notebook.tabs.bookmarks())
+    out.append(",\"bookmarks\":").append(*bookmarks);
+  if (const auto saved = project.document.extra.find("bookmarks"); saved != project.document.extra.end())
+    out.append(",\"saved_bookmarks\":").append(saved->second);
   out.append(",\"selected_tab\":");
   append_json_string(&out, tab_id(*tabs[notebook.tabs.selected()]));
   out.append(",\"modified_count\":");
@@ -694,6 +741,7 @@ std::string snapshot_json(const SputnikNotebook &notebook) {
     append_json_string(&out, tab_id(tab));
     out.append(",\"kind\":");
     append_json_string(&out, tab.module.has_value() ? "module" : "sheet");
+    if (tab.module) { out.append(",\"module_path\":"); append_json_string(&out, tab.module->path); }
     out.append(",\"title\":");
     append_json_string(&out, tab_title(tab, project));
     out.append(",\"modified\":");
@@ -753,11 +801,24 @@ std::string snapshot_json(const SputnikNotebook &notebook) {
     else
       append_json_string(&out, "");
     out.append(",\"cells\":[");
+    const auto previous = saved_results(notebook, tab);
     for (std::size_t cell_index = 0; cell_index < session.cells.size();
          ++cell_index) {
       if (cell_index != 0U)
         out.push_back(',');
-      append_cell(&out, session.cells[cell_index]);
+      const auto &current = session.cells[cell_index];
+      const sputnik::notebook::worker::CellPresentation *saved = nullptr;
+      if (previous && current.kind == "code" && (current.dirty || !current.ok)) {
+        const auto found = std::find_if(previous->presentation.cells.begin(), previous->presentation.cells.end(),
+            [&](const auto &cell) { return cell.id == current.id; });
+        if (found != previous->presentation.cells.end()) saved = &*found;
+      }
+      append_cell(&out, saved ? display_cell(current, *saved) : current);
+      if (saved) {
+        out.pop_back(); out += ",\"previous_run\":true,\"previous_source_matches\":";
+        append_bool(&out, previous->sources.at(current.id) == sputnik::lexer::sha256_hex(current.source));
+        out += '}';
+      }
       const auto owner = session.cells[cell_index].id;
       for (const auto &sheet : project.document.sheets) for (const auto &saved : sheet.cells) {
         if (saved.id != owner || saved.kind != "code" || !saved.extra.count("cell_ui")) continue;
@@ -959,6 +1020,17 @@ void command_impl(SputnikNotebook *notebook, const char *action_raw,
       action == "action_run" || action == "periodic_run" || action == "periodic_tick" || action == "periodic_dispose" || action == "watch_run"))
     throw std::runtime_error("This operation must be handled by the remote backend.");
   notebook->commands_started = true;
+  if (action == "bookmarks") {
+    notebook->tabs.set_bookmarks(require_text(text_raw, "bookmarks"));
+    return;
+  }
+  if (action == "move_sheet" || action == "move_board") {
+    const auto id = require_text(cell_raw, "sidebar item id");
+    const auto target = require_text(text_raw, "sidebar target id");
+    if (action == "move_sheet") notebook->tabs.move_sheet(id, target);
+    else notebook->tabs.move_board(id, target);
+    return;
+  }
   if (action == "book_worker_grants") {
     if (!notebook->execution) throw std::runtime_error("Worker settings require isolated execution.");
     notebook->execution->configure_book_grants(notebook->tabs, text_raw ? text_raw : "");
@@ -975,6 +1047,10 @@ void command_impl(SputnikNotebook *notebook, const char *action_raw,
     const auto value = require_text(text_raw, "retention setting");
     if (value != "on" && value != "off") throw std::invalid_argument("retention setting must be on or off");
     notebook->tabs.set_retain_cell_results(value == "on");
+    if (value == "off") {
+      sputnik::notebook::clear_saved_results(notebook->tabs.project().directory);
+      notebook->saved_results.clear(); notebook->saved_result_dates.clear();
+    }
     return;
   }
   if (action == "add_dependency" || action == "remove_dependency") {
@@ -1068,14 +1144,15 @@ void command_impl(SputnikNotebook *notebook, const char *action_raw,
     for (std::size_t i = 0; i < notebook->tabs.tabs().size(); ++i)
       if (notebook->tabs.tabs()[i]->module && notebook->tabs.modified(i))
         throw std::runtime_error("Save modified module tabs before starting Periodic Work.");
-    const auto source = invocation ? invocation->source : "import " + settings.module_id + "\n" + settings.module_id + "." + settings.function + "()\n";
+    const auto source = invocation ? invocation->source : "import " + settings.module_id + "\n" + settings.module_id.substr(settings.module_id.rfind('.') + 1) + "." + settings.function + "()\n";
     const auto bundled = load_project_bundled_sources(project);
     auto &tab = notebook->periodic[key];
     const auto same_sources = [](const auto &left, const auto &right) {
       if (left.size() != right.size()) return false;
       for (std::size_t i = 0; i < left.size(); ++i)
         if (left[i].id != right[i].id || left[i].path != right[i].path || left[i].source != right[i].source ||
-            left[i].auto_import != right[i].auto_import) return false;
+            left[i].auto_import != right[i].auto_import ||
+            left[i].notebook_auto_exports != right[i].notebook_auto_exports) return false;
       return true;
     };
     const bool changed = tab && (tab->session.cells.empty() || tab->session.project_sheet_id != board->sheet ||
@@ -1213,6 +1290,7 @@ void command_impl(SputnikNotebook *notebook, const char *action_raw,
       switch_to_index(notebook, index);
       notebook->tabs.save_active();
     }
+    notebook->tabs.save_bookmarks();
     return;
   }
 
@@ -1695,6 +1773,9 @@ int sputnik_notebook_external(SputnikNotebook *notebook, int enabled, char **err
   if (error) *error = nullptr;
   try {
     if (!notebook) throw std::invalid_argument("notebook handle is null");
+    if (enabled || notebook->external != (enabled != 0)) {
+      notebook->saved_results.clear(); notebook->saved_result_dates.clear();
+    }
     if (enabled || notebook->external != (enabled != 0))
       for (const auto &tab : notebook->tabs.tabs()) if (!tab->module) {
         for (auto &cell : tab->session.cells) if (cell.kind == "code") cell.dirty = true;
@@ -1709,6 +1790,7 @@ char *sputnik_notebook_export(SputnikNotebook *notebook, char **error) {
   try {
     if (!notebook) throw std::invalid_argument("notebook handle is null");
     auto project = notebook->tabs.project();
+    if (const auto bookmarks = notebook->tabs.bookmarks()) project.document.extra["bookmarks"] = *bookmarks;
     for (const auto &tab : notebook->tabs.tabs()) if (!tab->module)
       project.document = project_document_from_session(tab->session, project);
     std::string json = "{\"document\":";
@@ -1765,6 +1847,8 @@ int sputnik_notebook_restore_document(SputnikNotebook *notebook, const char *doc
       }
       prepared.emplace_back(&tab->session, std::move(cells));
     }
+    const auto bookmarks = restored.extra.find("bookmarks");
+    notebook->tabs.set_bookmarks(bookmarks == restored.extra.end() ? "[]" : bookmarks->second);
     for (auto &entry : prepared) {
       entry.first->cells.swap(entry.second); entry.first->selected = 0;
       entry.first->document_dirty = true;
@@ -1864,6 +1948,48 @@ char *sputnik_notebook_remote_history(const char *sheet, const char *document,
   } catch (...) { report_current_exception(error); return nullptr; }
 }
 
+int sputnik_notebook_remote_saved_result(SputnikNotebook *notebook, const char *sheet,
+    const char *document, const unsigned char *bytes, size_t size, const char *cell_ids, int previous, char **error) {
+  if (error) *error = nullptr;
+  try {
+    if (!notebook || !notebook->external) throw std::runtime_error("remote backend is not selected");
+    const auto owner = "sheet:" + require_text(sheet, "remote sheet");
+    if (!size) { notebook->saved_results.erase(owner); return 1; }
+    if (!sputnik::notebook::retains_results(notebook->tabs.project().document)) return 1;
+    const auto executed = sputnik::notebook::parse_project_document(require_text(document, "execution document"));
+    const auto origin = std::find_if(executed.sheets.begin(), executed.sheets.end(), [&](const auto &s) { return "sheet:" + s.id == owner; });
+    if (origin == executed.sheets.end()) throw std::runtime_error("remote execution sheet is missing");
+    auto presentation = remote_presentation(bytes, size);
+    std::set<sputnik::notebook::CellId> selected;
+    std::istringstream ids(require_text(cell_ids, "saved cell IDs"));
+    std::string id;
+    while (ids >> id) {
+      if (selected.size() >= 4096 || id.empty() || id.find_first_not_of("0123456789") != std::string::npos)
+        throw std::runtime_error("invalid saved cell ID");
+      selected.insert(std::stoull(id));
+    }
+    auto saved = notebook->saved_results[owner];
+    for (auto &cell : presentation.cells) if (selected.count(cell.id) && cell.ok && !cell.dirty) {
+      const auto source = std::find_if(origin->cells.begin(), origin->cells.end(), [&](const auto &c) { return c.id == cell.id && c.kind == "code"; });
+      if (source == origin->cells.end()) throw std::runtime_error("saved cell identity mismatch");
+      cell.exports.clear(); cell.import_reads.clear(); cell.evaluations = 0;
+      cell.audio_controls.clear(); cell.error.clear(); cell.errors.clear(); cell.error_ranges.clear();
+      cell.watch_epoch = cell.watch_event_count = 0; cell.timing_running = false;
+      for (auto &timer : cell.stopwatches) timer.done = true;
+      saved.sources[cell.id] = sputnik::lexer::sha256_hex(source->source);
+      auto &cells = saved.presentation.cells;
+      const auto found = std::find_if(cells.begin(), cells.end(), [&](const auto &c) { return c.id == cell.id; });
+      if (found == cells.end()) cells.push_back(std::move(cell)); else *found = std::move(cell);
+    }
+    // Apply only a complete, validated bounded presentation.
+    (void)sputnik::notebook::worker::encode_presentation(saved.presentation);
+    notebook->saved_results[owner] = std::move(saved);
+    if (previous) for (const auto &tab : notebook->tabs.tabs()) if (!tab->module && "sheet:" + tab->session.project_sheet_id == owner)
+      for (auto &cell : tab->session.cells) if (selected.count(cell.id) && cell.ok) cell.dirty = true;
+    return 1;
+  } catch (...) { report_current_exception(error); return 0; }
+}
+
 int sputnik_notebook_remote_result(SputnikNotebook *notebook, const char *sheet,
     const char *document, const unsigned char *bytes, size_t size, int stale, char **error) {
   if (error) *error = nullptr;
@@ -1930,7 +2056,16 @@ int sputnik_notebook_command(SputnikNotebook *notebook, const char *action,
   if (error != nullptr)
     *error = nullptr;
   try {
+    std::map<std::string, std::map<sputnik::notebook::CellId, std::uint64_t>> before;
+    if (notebook && !notebook->external && !notebook->execution)
+      for (const auto &tab : notebook->tabs.tabs()) if (!tab->module)
+        for (const auto &cell : tab->session.cells) before[tab->session.project_sheet_id][cell.id] = cell.evaluations;
     command_impl(notebook, action, tab, cell, text);
+    if (notebook && !notebook->external && !notebook->execution)
+      for (const auto &tab : notebook->tabs.tabs()) if (!tab->module) {
+        try { sputnik::notebook::save_results(notebook->tabs.project(), tab->session, before[tab->session.project_sheet_id]); }
+        catch (...) { tab->session.status += " — Could not save previous run results."; }
+      }
     return 1;
   } catch (...) {
     report_current_exception(error);
@@ -1984,12 +2119,19 @@ int sputnik_notebook_pump(SputnikNotebook *notebook, int *next_delay_ms,
       if (!tab.runtime_dispatch.due(now))
         continue;
       RuntimeEventPumpResult result;
+      std::map<std::string, std::map<sputnik::notebook::CellId, std::uint64_t>> before;
+      for (const auto &target : notebook->tabs.tabs()) if (!target->module)
+        for (const auto &cell : target->session.cells) before[target->session.project_sheet_id][cell.id] = cell.evaluations;
       notebook->tabs.run_linked(tab, "watch", 0,
           [&](ProjectTab &target, const auto &command, auto, const auto &changed) {
             if (command == "watch") result = pump_runtime_events_detailed(&target.session, false, {});
             else apply_project_input_changes(&target.session, changed, target.iteration_deferred);
             return !sputnik::runtime::runtime_run_cancel_requested();
           });
+      for (const auto &target : notebook->tabs.tabs()) if (!target->module) {
+        try { sputnik::notebook::save_results(notebook->tabs.project(), target->session, before[target->session.project_sheet_id]); }
+        catch (...) { target->session.status += " — Could not save previous run results."; }
+      }
       tab.runtime_dispatch.complete(result, RuntimePumpDispatch::Clock::now());
       notebook->runtime_cursor = (index + 1U) % count;
       break;

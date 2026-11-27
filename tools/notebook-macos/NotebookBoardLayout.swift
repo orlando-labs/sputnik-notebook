@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BoardColumnSpan: LayoutValueKey { static let defaultValue = 12 }
+struct BoardGrowsForChartContent: LayoutValueKey { static let defaultValue = false }
 
 /// Both the designer and the running board use these same twelve-column
 /// measurements. An incomplete row leaves its remaining columns empty.
@@ -13,12 +14,12 @@ struct NotebookBoardRowLayout: Layout {
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 720
-        if let height { return CGSize(width: width, height: height) }
         let contentHeight = subviews.map {
-            $0.sizeThatFits(ProposedViewSize(width: Self.cellWidth($0[BoardColumnSpan.self], width: width, spacing: spacing),
+            if let height, !$0[BoardGrowsForChartContent.self] { return height }
+            return $0.sizeThatFits(ProposedViewSize(width: Self.cellWidth($0[BoardColumnSpan.self], width: width, spacing: spacing),
                                             height: nil)).height
         }.max() ?? 80
-        return CGSize(width: width, height: contentHeight)
+        return CGSize(width: width, height: max(height ?? 0, contentHeight))
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX

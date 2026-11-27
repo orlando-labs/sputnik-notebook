@@ -13,7 +13,7 @@ export interface PlotScene {
   version: number; bounds: Viewport; frame: Viewport; padding: number; color_scale: boolean; aspect_equal: boolean
   y_down: boolean; axes: boolean; background: string; title: string; x_label: string; y_label: string
   layers: Layer[]; decorations: Command[]
-  typography?: Typography; ticks?: TickSteps; paper?: Paper
+  typography?: Typography; ticks?: TickSteps; paper?: Paper; legend?: { name: string; color: string }[]
 }
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e150
 const point = (value: unknown): value is Point => Array.isArray(value) && value.length === 2 && value.every(finite)
@@ -55,6 +55,7 @@ export function parseScene(json: string, width: number, height: number): PlotSce
         paper = { ink: p.ink, spacing: p.spacing, width: p.width, height: p.height, pixels: Uint8ClampedArray.from(raw, (c: string) => c.charCodeAt(0)) }
       }
     } else if (scene.paper != null || scene.typography != null || scene.ticks != null) return null
+    if (scene.legend != null && (!Array.isArray(scene.legend) || scene.legend.length > 64 || !scene.legend.every((v: any) => v && text(v.name) && v.name.length <= 1024 && color(v.color)))) return null
     const layers = scene.layers.map((layer: Layer & { commands: unknown[] }) => {
       if (!['line', 'points', 'polygons', 'mesh', 'guide', 'vline', 'hline', 'annotation'].includes(layer.kind) || !Array.isArray(layer.commands) || (layer.guide_value != null && !finite(layer.guide_value)) || (layer.anchor != null && !point(layer.anchor)) || (layer.offset != null && !point(layer.offset))) throw new Error('Invalid plot layer')
       if (['vline', 'hline'].includes(layer.kind) && !finite(layer.guide_value)) throw new Error('Invalid plot guide')
@@ -64,10 +65,23 @@ export function parseScene(json: string, width: number, height: number): PlotSce
     return { ...scene, typography, ticks, paper, layers, decorations: scene.decorations.map(command) }
   } catch { return null }
 }
+export function legendLayout(scene: PlotScene, width: number) {
+  const entries = scene.legend || [], size = scene.typography?.size || 11
+  if (!entries.length) return { columns: 1, rows: 0, height: 0 }
+  const longest = Math.max(...entries.map(v => [...v.name].length * size * .64 + 48))
+  const columns = Math.max(1, Math.min(entries.length, Math.floor(Math.max(1, width - 32) / longest)))
+  const rows = Math.ceil(entries.length / columns)
+  return { columns, rows, height: rows * (size + 13) + 16 }
+}
 export function plotFrame(scene: PlotScene, view: Viewport, width: number, height: number): Frame {
   // Leave space for scientific/negative ticks using the scene's font metrics,
   // at the current zoom, including the centered first/last X ticks.
-  let left = scene.padding, right = scene.padding
+  let left = scene.padding, right = scene.padding, bottom = scene.padding
+  if (scene.axes && scene.typography) {
+    // Reserve the tick/axis text height and a 12 px inset, independently of the legend.
+    const size = scene.typography.size
+    bottom = Math.max(bottom, scene.x_label ? size * 2.125 + 36 : size + 24)
+  }
   if (scene.axes) {
     const advance = (scene.typography?.size || 11) * .64
     const span = view[3] - view[1]
@@ -77,7 +91,7 @@ export function plotFrame(scene: PlotScene, view: Viewport, width: number, heigh
   }
   const available = Math.max(1, width - (scene.color_scale ? 72 : 0)), margins = available - Math.min(48, available / 2)
   if (left + right > margins) { const scale = margins / (left + right); left *= scale; right *= scale }
-  const f = { x: left, y: scene.padding + (scene.title ? 24 : 0), width: width - left - right - (scene.color_scale ? 72 : 0), height: height - 2 * scene.padding - (scene.title ? 24 : 0) }
+  const f = { x: left, y: scene.padding + (scene.title ? 24 : 0), width: width - left - right - (scene.color_scale ? 72 : 0), height: Math.max(1, height - scene.padding - bottom - (scene.title ? 24 : 0) - legendLayout(scene, width).height) }
   if (scene.aspect_equal && f.width > 0 && f.height > 0) {
     const scale = Math.min(f.width / (view[2] - view[0]), f.height / (view[3] - view[1]))
     const w = (view[2] - view[0]) * scale, h = (view[3] - view[1]) * scale
@@ -232,4 +246,11 @@ export function drawPlot(ctx: CanvasRenderingContext2D, scene: PlotScene, view: 
   ctx.restore()
   if (scene.axes) { ctx.strokeStyle = scene.typography ? '#64748b' : '#9ca3af'; ctx.lineWidth = 1; ctx.strokeRect(f.x, f.y, f.width, f.height) }
   for (const c of scene.decorations) draw(c)
+  const legend = legendLayout(scene, width), legendSize = scene.typography?.size || 11
+  for (const [index, entry] of (scene.legend || []).entries()) {
+    const x = 16 + index % legend.columns * (width - 32) / legend.columns
+    const y = height - legend.height + 8 + Math.floor(index / legend.columns) * (legendSize + 13)
+    line([x, y + legendSize / 2], [x + 24, y + legendSize / 2], entry.color, 2)
+    label(entry.name, [x + 32, y], legendSize, scene.typography?.color || '#374151')
+  }
 }

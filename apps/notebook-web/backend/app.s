@@ -30,6 +30,8 @@ class Schemas:
   attr notebook
   attr module_diagnostics
   attr cell_exports
+  attr notebook_search
+  attr search_cancel
   attr empty
   attr run
   attr invocation
@@ -67,6 +69,12 @@ class Schemas:
       array(:exports, unknown: :reject):
         field(:binding, type: Str, required: true)
         field(:name, type: Str, required: true)
+    @notebook_search = orbit.params(unknown: :reject):
+      field(:revision, type: Str, required: true)
+      field(:document, type: Str, required: true)
+      field(:request, type: Str, required: true)
+    @search_cancel = orbit.params(unknown: :reject):
+      field(:request_id, type: Str, required: true)
     @notebook = orbit.params(unknown: :reject):
       field(:command_id, type: Str, required: true)
       field(:base_revision, type: Str, required: true)
@@ -352,6 +360,18 @@ class Pages < oauth.Controller:
     respond:
       json: service(:sources).cell_exports(current, id, params)
 
+  def notebook_search(id as Str):
+    current = notebook_account(id)
+    params = file_params(service(:schemas).notebook_search)
+    respond:
+      json: service(:sources).search(current, id, params)
+
+  def search_cancel(id as Str):
+    current = notebook_account(id)
+    params = request.params.json.expect(service(:schemas).search_cancel)
+    respond:
+      json: service(:sources).cancel_search(current, id, params[:request_id])
+
   def source_download(id as Str):
     current = notebook_account(id)
     bytes = service(:sources).download(current, id, request.query("revision"), request.query("path"))
@@ -439,6 +459,20 @@ class Pages < oauth.Controller:
   def worker_settings(id as Str):
     respond:
       json: service(:environments).settings(require_account(), id, request.query("sheet"))
+
+  def permissions(id as Str):
+    respond:
+      json: service(:environments).permissions(require_account(), id)
+
+  def book_worker_settings(id as Str):
+    respond:
+      json: service(:environments).book_settings(require_account(), id)
+
+  def book_worker_configure(id as Str):
+    current = require_account()
+    params = request.params.json.expect(service(:schemas).worker_change)
+    respond:
+      json: service(:environments).configure_book(current, id, params)
 
   def worker_configure(id as Str):
     current = require_account()
@@ -597,6 +631,10 @@ class Pages < oauth.Controller:
     respond:
       json: service(:execution).history(notebook_account(id), id, request.query("before"))
 
+  def execution_artifacts(id as Str):
+    respond:
+      json: service(:execution).artifacts(notebook_account(id), id, request.query("sheet_id") or "main")
+
   def execution_registry(id as Str):
     current = notebook_account(id)
     respond:
@@ -679,6 +717,8 @@ routes = orbit.routes:
   get "/api/projects/:id/notebook/file", to: &Pages#source_file
   post "/api/projects/:id/notebook/module-diagnostics", to: &Pages#module_diagnostics
   post "/api/projects/:id/notebook/cell-exports", to: &Pages#cell_exports
+  post "/api/projects/:id/notebook/search", to: &Pages#notebook_search
+  post "/api/projects/:id/notebook/search-cancel", to: &Pages#search_cancel
   get "/api/projects/:id/notebook/download", to: &Pages#source_download
   get "/api/projects/:id/notebook/archive", to: &Pages#notebook_archive
   get "/api/projects/:id/notebook/revisions", to: &Pages#notebook_history
@@ -696,6 +736,9 @@ routes = orbit.routes:
   post "/api/projects/:id/environments", to: &Pages#environment_prepare
   get "/api/projects/:id/environments/:environment", to: &Pages#environment_details
   get "/api/projects/:id/worker-settings", to: &Pages#worker_settings
+  get "/api/projects/:id/permissions", to: &Pages#permissions
+  get "/api/projects/:id/book-worker-settings", to: &Pages#book_worker_settings
+  put "/api/projects/:id/book-worker-settings", to: &Pages#book_worker_configure
   put "/api/projects/:id/worker-settings", to: &Pages#worker_configure
   get "/api/projects/:id/runtime-commands/:command", to: &Pages#runtime_receipt
   get "/api/projects/:id/dependencies", to: &Pages#package_status
@@ -726,6 +769,7 @@ routes = orbit.routes:
   get "/api/preview-sessions/:session/commands/:command", to: &Pages#preview_receipt
   get "/api/projects/:id/execution", to: &Pages#execution_registry
   get "/api/projects/:id/execution/history", to: &Pages#execution_history
+  get "/api/projects/:id/execution/artifacts", to: &Pages#execution_artifacts
   get "/api/projects/:id/execution/runs/:run_id/snapshot", to: &Pages#run_snapshot
   post "/api/projects/:id/execution/runs/:run_id/history", to: &Pages#run_history_change
   get "/api/projects/:id/history-commands/:command", to: &Pages#history_receipt

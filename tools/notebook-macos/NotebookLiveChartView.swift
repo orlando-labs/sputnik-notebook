@@ -2,10 +2,77 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum NotebookLiveChartAppearance: String, CaseIterable {
+    case plain, graphPaperAmber = "graph_paper_amber", graphPaperBlue = "graph_paper_blue"
+    var title: String {
+        switch self {
+        case .plain: return "Standard"
+        case .graphPaperAmber: return "Graph paper · amber"
+        case .graphPaperBlue: return "Graph paper · blue"
+        }
+    }
+    var background: String {
+        switch self {
+        case .plain: return "#ffffff"
+        case .graphPaperAmber: return "#faf3df"
+        case .graphPaperBlue: return "#f0f5ed"
+        }
+    }
+    var paper: PlotPaper? {
+        switch self {
+        case .plain: return nil
+        case .graphPaperAmber: return Self.amber
+        case .graphPaperBlue: return Self.blue
+        }
+    }
+    private static let amber = graphPaper(name: "amber", ink: "#cc8653")
+    private static let blue = graphPaper(name: "blue", ink: "#6597ac")
+
+    // Assets are the original plot.graph_paper().texture_raster PNGs, generated
+    // by generate-chart-paper.s. AppKit path antialiasing produces different grain.
+    private static func graphPaper(name: String, ink: String) -> PlotPaper? {
+        let size = 80
+        let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "GraphPaper") ??
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Assets/GraphPaper/\(name).png")
+        guard let data = try? Data(contentsOf: url), let bitmap = NSBitmapImageRep(data: data),
+              bitmap.pixelsWide == size, bitmap.pixelsHigh == size, bitmap.bitsPerSample == 8,
+              bitmap.samplesPerPixel == 4, bitmap.bitsPerPixel == 32, !bitmap.isPlanar,
+              !bitmap.bitmapFormat.contains(.alphaFirst), !bitmap.bitmapFormat.contains(.floatingPointSamples),
+              let pixels = bitmap.bitmapData else { return nil }
+        var rgba = Data(capacity: size * size * 4)
+        for row in 0..<size {
+            rgba.append(pixels.advanced(by: row * bitmap.bytesPerRow), count: size * 4)
+        }
+        var paper = PlotPaper(ink: ink, spacing: 8, width: size, height: size, rgba: rgba)
+        return paper.prepare() ? paper : nil
+    }
+}
+
+/// Keep the paper's shadow outside its clipping boundary and off the controls.
+struct NotebookLiveChartSurface: ViewModifier {
+    let appearance: NotebookLiveChartAppearance
+    let shadow: Bool
+    func body(content: Content) -> some View {
+        content
+            .background(Color(nsColor: PlotCommand.color(appearance.background) ?? .white), in: RoundedRectangle(cornerRadius: 8))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .modifier(NotebookFigureShadow(enabled: shadow))
+    }
+}
+
 struct NotebookLiveChartStyle: Equatable {
     var title: String, xLabel: String, yLabel: String, stroke: String
     var yMin: Double? = nil, yMax: Double? = nil
     var xMin: Double? = nil, xMax: Double? = nil
+    var appearance: NotebookLiveChartAppearance = .plain
+
+    func applying(_ limits: PlotAxisLimits?) -> Self {
+        guard let limits else { return self }
+        var style = self
+        style.xMin = limits.xMin; style.yMin = limits.yMin
+        style.xMax = limits.xMax; style.yMax = limits.yMax
+        return style
+    }
 }
 
 /// Resolve the plot package's scene vocabulary at the actual card size.
@@ -56,7 +123,10 @@ enum NotebookLiveChartScene {
             }
         }
         guard PlotViewport(bounds) != nil else { return nil }
-        let title = fitted(style.title, width: size.width - 80, font: NotebookPlotTypography.title)
+        let paper = style.appearance.paper
+        let titleFont = paper == nil ? NotebookPlotTypography.title : NotebookPlotTypography.font(ofSize: 11 * 1.625, weight: .semibold)
+        let axisFont = paper == nil ? NotebookPlotTypography.axis : NotebookPlotTypography.font(ofSize: 11 * 1.125)
+        let title = fitted(style.title, width: size.width - 80, font: titleFont)
         let tickAttributes: [NSAttributedString.Key: Any] = [.font: NotebookPlotTypography.tick]
         let tickLow = viewport?.yMin ?? bounds[1], tickHigh = viewport?.yMax ?? bounds[3]
         let widestTick = (0...5).map { index -> Double in
@@ -77,13 +147,14 @@ enum NotebookLiveChartScene {
             ? PlotCommand(point: points[0], color: style.stroke, radius: 3)
             : PlotCommand(line: points, stroke: style.stroke, width: 2)
         return NotebookPlotScene(
-            version: 1, bounds: bounds, frame: [frame.minX, frame.minY, frame.width, frame.height],
+            version: paper == nil ? 1 : 2, bounds: bounds, frame: [frame.minX, frame.minY, frame.width, frame.height],
             padding: padding, color_scale: false, aspect_equal: false, y_down: false,
-            axes: true, background: "#ffffff", title: title,
-            x_label: fitted(style.xLabel, width: frame.width, font: NotebookPlotTypography.axis),
-            y_label: fitted(style.yLabel, width: frame.width, font: NotebookPlotTypography.axis),
+            axes: true, background: style.appearance.background, title: title,
+            x_label: fitted(style.xLabel, width: frame.width, font: axisFont),
+            y_label: fitted(style.yLabel, width: frame.width, font: axisFont),
             layers: [PlotSceneLayer(kind: points.count == 1 ? "points" : "line", commands: [command])],
-            decorations: [])
+            decorations: [], typography: paper == nil ? nil : PlotTypography(size: 11, color: "#334155"),
+            ticks: paper == nil ? nil : PlotTickSteps(x_step: nil, y_step: nil), paper: paper)
     }
 
     private static func fitted(_ text: String, width: Double, font: NSFont) -> String {
@@ -244,17 +315,24 @@ struct NotebookLiveChartView: View, Equatable {
     var xMin: Double? = nil, xMax: Double? = nil
     var running = false
     var cellHeight: Double? = nil
+    var appearance: NotebookLiveChartAppearance = .plain
+    var shadow = false
     @StateObject private var renderState = NotebookLiveChartRenderState()
-    @State private var viewport: PlotViewport?
+    @State private var axisLimits: PlotAxisLimits?
+    private var viewport: PlotViewport? { axisLimits?.viewport }
+    private var viewportBinding: Binding<PlotViewport?> {
+        Binding(get: { viewport }, set: { axisLimits = $0.map(PlotAxisLimits.init) })
+    }
     @State private var exportError: String?
     private var style: NotebookLiveChartStyle {
         NotebookLiveChartStyle(title: title, xLabel: xLabel, yLabel: yLabel,
-                               stroke: stroke, yMin: yMin, yMax: yMax, xMin: xMin, xMax: xMax)
+                               stroke: stroke, yMin: yMin, yMax: yMax, xMin: xMin, xMax: xMax, appearance: appearance)
+            .applying(axisLimits)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.chart == rhs.chart && lhs.style == rhs.style && lhs.caption == rhs.caption &&
-            lhs.running == rhs.running && lhs.cellHeight == rhs.cellHeight
+            lhs.running == rhs.running && lhs.cellHeight == rhs.cellHeight && lhs.shadow == rhs.shadow
     }
 
     var body: some View {
@@ -268,22 +346,20 @@ struct NotebookLiveChartView: View, Equatable {
                                                description: Text("Publish points to \(chart.id)."))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(minHeight: cellHeight == nil ? 280 : 48,
-                           idealHeight: cellHeight == nil ? 360 : nil, maxHeight: cellHeight == nil ? 420 : .infinity)
+                    .frame(height: max(180, cellHeight ?? 360))
+                    .modifier(NotebookLiveChartSurface(appearance: appearance, shadow: shadow))
                 } else {
-                    NotebookPlotControls(initialViewport: renderState.initialViewport, viewport: $viewport,
+                    NotebookPlotControls(initialViewport: renderState.initialViewport, viewport: viewportBinding, axisLimits: $axisLimits,
                                          onSave: save) {
                         NotebookLiveChartCanvas(chart: chart, style: style, running: running,
-                                                viewport: $viewport, renderState: renderState)
-                            .frame(minHeight: cellHeight == nil ? 280 : 48,
-                                   idealHeight: cellHeight == nil ? 360 : nil, maxHeight: cellHeight == nil ? 420 : .infinity)
+                                                viewport: viewportBinding, renderState: renderState)
+                            .frame(height: max(180, cellHeight ?? 360))
+                            .modifier(NotebookLiveChartSurface(appearance: appearance, shadow: shadow))
                             .accessibilityLabel("Live chart: \(chart.id), \(title), \(yLabel) by \(xLabel), \(chart.total_points) points")
                             .help("Drag to zoom · double-click to reset")
                     }
                 }
             }
-            .background(.white, in: RoundedRectangle(cornerRadius: 8))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
             .environment(\.colorScheme, .light)
             if !caption.isEmpty {
                 Text(caption).font(.system(size: 12, design: .monospaced))
@@ -298,8 +374,7 @@ struct NotebookLiveChartView: View, Equatable {
                     .font(.caption2).foregroundStyle(NotebookPalette.muted).padding(.bottom, 8)
             }
         }
-        .frame(height: cellHeight.map { CGFloat($0) }, alignment: .top)
-        .onChange(of: chart.id) { viewport = nil; exportError = nil }
+        .onChange(of: chart.id) { axisLimits = nil; exportError = nil }
     }
 
     private func save() {

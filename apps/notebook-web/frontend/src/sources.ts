@@ -8,7 +8,8 @@ export interface FileEdit { encoding: 'utf8' | 'base64'; data: string }
 export interface ProjectFile { path: string; size: number; digest: string; kind: 'module' | 'dependency' | 'resource'; module_id: string | null }
 export interface FileView { revision: string; path: string; size: number; text: string | null; preview: string | null; editable: boolean; truncated: boolean; draft?: boolean }
 const encoder = new TextEncoder()
-const moduleIDPattern = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+const moduleIDPattern = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/
+const validModuleID = (id: string) => id.length <= 256 && moduleIDPattern.test(id)
 const moduleFilename = /[^/]*(\.(?:s|spu|sputnik))$/
 const memberLimit = 16 * 1024 * 1024
 const bundleLimit = 64 * 1024 * 1024
@@ -17,10 +18,19 @@ export const attachment = (file: ProjectFile) => file.kind === 'resource' && !ma
 const editSize = (edit: FileEdit) => edit.encoding === 'utf8' ? encoder.encode(edit.data).length : base64ByteLength(edit.data)
 export function moduleIDFromName(name: string) {
   const id = name.trim().replace(/[\s-]+/g, '_')
-  return moduleIDPattern.test(id) ? id : null
+  return validModuleID(id) ? id : null
 }
-export function modulePathForID(path: string, id: string) {
-  return path.replace(moduleFilename, (_filename, extension: string) => id + extension)
+export function modulePathForID(path: string, id: string, previousID?: string) {
+  const extension = path.match(moduleFilename)?.[1]
+  if (!extension) return path
+  let parent = path.slice(0, path.lastIndexOf('/') + 1)
+  for (const name of [previousID, id]) {
+    const directory = name?.split('.').slice(0, -1).join('/')
+    if (directory && parent.endsWith(directory + '/') && (parent === directory + '/' || parent.at(-directory.length - 2) === '/')) {
+      parent = parent.slice(0, -directory.length - 1); break
+    }
+  }
+  return parent + id.replaceAll('.', '/') + extension
 }
 export function memberPath(path: string) {
   return !!path && encoder.encode(path).length <= 1024 && path.toLowerCase() !== 'project.json' && !/[\x00-\x1f\x7f\\:]/.test(path) && !path.startsWith('/') && path.split('/').every(part => !!part && part !== '.' && part !== '..')
@@ -113,12 +123,29 @@ export function useSources(project: () => Project, document: Ref<NotebookDocumen
     }
     error.value = ''
   }
+  async function replacementText(path: string) {
+    const edit = changes.value[path]
+    if (edit === null) throw new Error('Module was removed. Refresh search.')
+    if (edit) return edit.encoding === 'utf8' ? edit.data : new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(edit.data), char => char.charCodeAt(0)))
+    const file = await api<FileView>(`${base}/file?revision=${revision.value}&path=${encodeURIComponent(path)}`, 'GET', undefined, controller.signal)
+    if (!file.editable || file.truncated || file.text === null) throw new Error(`Module ${path} is read-only or exceeds ${textLabel}.`)
+    return file.text
+  }
+  function stageReplacementTexts(values: Record<string, string>) {
+    const incoming = Object.entries(values).map(([path, text]) => ({ path, size: encoder.encode(text).length }))
+    for (const { path, size } of incoming) {
+      if (!document.value?.modules?.some(module => module.path === path) || size > textLimit || values[path]!.includes('\0'))
+        throw new Error(`Replacement requires a UTF-8 module within ${textLabel}.`)
+    }
+    verifyGuestBatch(incoming)
+    for (const [path, text] of Object.entries(values)) changes.value[path] = { encoding: 'utf8', data: text }
+  }
   function addModule(id: string) {
-    if (!document.value || !moduleIDPattern.test(id)) throw new Error('Use a module name with letters, digits and underscores.')
-    const path = `modules/${id}.s`
+    if (!document.value || !validModuleID(id)) throw new Error('Use dot-separated module names with letters, digits and underscores.')
+    const path = `modules/${id.replaceAll('.', '/')}.s`
     if (document.value.modules?.some(module => module.id === id) || files.value.some(file => file.path.toLowerCase() === path.toLowerCase())) throw new Error('This module or file already exists.')
     const edit: FileEdit = { encoding: 'utf8', data: `package ${id}\n\n` }
-    verifyGuestBatch([{ path, size: editSize(edit) }])
+    verifyMembers([{ path, size: editSize(edit) }])
     document.value.modules ||= []
     document.value.modules.push({ id, path })
     changes.value[path] = edit
@@ -201,10 +228,10 @@ export function useSources(project: () => Project, document: Ref<NotebookDocumen
     const linked = targetDocument.modules?.find(module => module.path === from)
     const moduleID = moduleIDFromName(moduleName ?? '')
     if (linked) {
-      if (!moduleID) throw new Error('Use a module name that starts with a letter or underscore and contains only letters, digits, spaces, hyphens and underscores.')
+      if (!moduleID) throw new Error('Use dot-separated module names starting with a letter or underscore. Spaces and hyphens become underscores.')
       if (!moduleFilename.test(path)) throw new Error('Use a .s, .spu or .sputnik path for a module.')
       if (targetDocument.modules?.some(module => module !== linked && module.id === moduleID)) throw new Error('This module name already exists.')
-      path = modulePathForID(path, moduleID)
+      path = modulePathForID(path, moduleID, linked.id)
     }
     if (!memberPath(path)) throw new Error('Use a relative project file path without traversal.')
     if (markdownDocument(from) && !markdownDocument(path)) throw new Error('Keep Markdown documents in docs/ with a .md extension.')
@@ -221,7 +248,8 @@ export function useSources(project: () => Project, document: Ref<NotebookDocumen
     if (disposed || revision.value !== version || document.value !== targetDocument || selected.value !== from) throw new Error('The notebook changed while reading the file. Try again.')
     if (linked && moduleID && linked.id !== moduleID) {
       const text = edit.encoding === 'utf8' ? edit.data : new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(edit.data), char => char.charCodeAt(0)))
-      const renamed = text.replace(new RegExp(`^(\\s*package[ \\t]+)${linked.id}\\b`, 'm'), `$1${moduleID}`)
+      const oldID = linked.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const renamed = text.replace(new RegExp(`^(\\s*package[ \\t]+)${oldID}(?![A-Za-z0-9_.])`, 'm'), `$1${moduleID}`)
       if (encoder.encode(renamed).length > textLimit) throw new Error(`Renaming a module requires a UTF-8 source within ${textLabel}.`)
       edit = { encoding: 'utf8', data: renamed }
     }
@@ -299,5 +327,5 @@ export function useSources(project: () => Project, document: Ref<NotebookDocumen
   async function archive(target = revision.value) { download(await apiBlob(`${base}/archive?revision=${target}`), archiveName(project().title)) }
   watch(revision, () => { cache.value = Object.create(null); void index(); if (selected.value && changes.value[selected.value] === undefined) void open(selected.value) })
   onUnmounted(() => { disposed = true; controller.abort() })
-  return { selected, entries, files, changes, view, dirty, indexBusy, fileBusy, ready, error, index, open, text, addModule, addDocument, upload, uploadFolder, remove, removeFolder, moveFolder, autoImport, relocate, restore, reset, downloadFile, archive }
+  return { selected, entries, files, changes, view, dirty, indexBusy, fileBusy, ready, error, index, open, text, replacementText, stageReplacementTexts, addModule, addDocument, upload, uploadFolder, remove, removeFolder, moveFolder, autoImport, relocate, restore, reset, downloadFile, archive }
 }

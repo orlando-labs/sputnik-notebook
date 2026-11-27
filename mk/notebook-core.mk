@@ -7,8 +7,8 @@ ifeq ($(UNAME_S),Darwin)
 NOTEBOOK_CORE_PLATFORM_FLAGS := -mmacosx-version-min=14.0
 endif
 APP_SESSION_SRCS := $(addprefix $(SPUTNIK_DIR)/,$(ISPUTNIK_SESSION_SRCS))
-NOTEBOOK_WORKER_TRANSPORT := $(addprefix $(NOTEBOOK_CORE_DIR)/native/,protocol.cpp process.cpp presentation.cpp)
-NOTEBOOK_CORE_SRCS := $(addprefix $(NOTEBOOK_CORE_DIR)/native/,notebook.cpp execution.cpp worker.cpp) $(NOTEBOOK_WORKER_TRANSPORT)
+NOTEBOOK_WORKER_TRANSPORT := $(addprefix $(NOTEBOOK_CORE_DIR)/native/,protocol.cpp process.cpp presentation.cpp saved_results.cpp)
+NOTEBOOK_CORE_SRCS := $(addprefix $(NOTEBOOK_CORE_DIR)/native/,notebook.cpp execution.cpp worker.cpp search.cpp) $(NOTEBOOK_WORKER_TRANSPORT)
 NOTEBOOK_CORE_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/core/obj/%.o,$(NOTEBOOK_CORE_SRCS)) $(patsubst $(SPUTNIK_DIR)/%.cpp,$(BUILD_DIR)/core/obj/sputnik/%.o,$(APP_SESSION_SRCS))
 NOTEBOOK_CORE_LIBRARY := $(BUILD_DIR)/core/libNotebookCore.a
 $(BUILD_DIR)/core/obj/sputnik/tools/isputnik/essentials.o: CPPFLAGS += '-DSPUTNIK_NOTEBOOK_ESSENTIALS_DIR="$(abspath $(SPUTNIK_DIR)/packages/notebook_ui)"'

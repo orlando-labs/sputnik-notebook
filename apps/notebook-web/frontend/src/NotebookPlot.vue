@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { dataPoint, drawPlot, parseScene, plotFrame, tick, validViewport, type Point, type Viewport } from './plot'
+import { dataPoint, drawPlot, parseScene, plotFrame, legendLayout, tick, validViewport, type Point, type Viewport } from './plot'
 import { download, type Figure } from './rich'
 import NotebookImages from './NotebookImages.vue'
 
-const props = defineProps<{ figure: Figure; live?: boolean }>()
+const props = withDefaults(defineProps<{ figure: Figure; live?: boolean; shadow?: boolean }>(), { shadow: undefined })
 const canvas = ref<HTMLCanvasElement | null>(null)
 const container = ref<HTMLElement | null>(null)
 const scene = computed(() => parseScene(props.figure.plot_scene || '', props.figure.width, props.figure.height))
 const view = ref<Viewport>([0, 0, 1, 1])
 const width = ref(640)
-const height = ref(420)
+const height = computed(() => Math.max(scene.value ? 2 * scene.value.padding + (scene.value.title ? 24 : 0) + legendLayout(scene.value, width.value).height + 120 : 180, Math.min(520, Math.round(width.value * props.figure.height / props.figure.width))))
 const drag = ref<{ start: Point; end: Point; view: Viewport; pan: boolean; pointer: number } | null>(null)
 const message = ref('')
 let observer: ResizeObserver | undefined
@@ -107,7 +107,7 @@ onMounted(() => {
   observer = new ResizeObserver(entries => {
     const available = entries[0]?.contentRect.width || 640
     const w = Math.min(8192, Math.max(120, Math.floor(available)))
-    width.value = w; height.value = Math.max(180, Math.min(520, Math.round(w * props.figure.height / props.figure.width)))
+    width.value = w
     redraw()
   })
   if (container.value) observer.observe(container.value)
@@ -120,10 +120,10 @@ onUnmounted(() => { observer?.disconnect(); cancelAnimationFrame(frame); canvas.
 <template>
   <section v-if="scene" class="rich-plot" aria-label="Plot result" data-testid="rich-plot">
     <h3 v-if="figure.caption" class="figure-caption">{{ figure.caption }}</h3>
-    <div ref="container" class="plot-container"><canvas ref="canvas" class="plot-canvas" tabindex="0" role="img" :aria-label="scene.title || figure.caption || 'Notebook plot'" :data-viewport="JSON.stringify(view)" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @lostpointercapture="drag = null" @keydown="key">{{ scene.title || figure.caption }}</canvas></div>
+    <div ref="container" class="plot-container" :class="{ 'figure-shadow': shadow ?? figure.shadow }"><canvas ref="canvas" class="plot-canvas" tabindex="0" role="img" :aria-label="scene.title || figure.caption || 'Notebook plot'" :data-viewport="JSON.stringify(view)" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @lostpointercapture="drag = null" @keydown="key">{{ scene.title || figure.caption }}</canvas></div>
     <div class="figure-footer plot-actions"><button aria-label="Zoom in" @click="zoom(.5)">+</button><button aria-label="Zoom out" @click="zoom(2)">−</button><button :disabled="!changed" @click="reset">Reset view</button><button @click="save">Save PNG…</button><output aria-label="Plot viewport">{{ viewportText }}</output></div>
     <p class="plot-hint">Drag to zoom · Shift-drag to pan · Ctrl-scroll to zoom · 0 to reset</p>
     <p v-if="message" role="status" class="rich-unavailable">{{ message }}</p>
   </section>
-  <div v-else><p class="rich-unavailable">Interactive plot unavailable{{ figure.data ? ' · showing image' : '' }}</p><NotebookImages v-if="figure.data" :series="{ id: figure.id, caption: figure.caption, images: [figure] }" /></div>
+  <div v-else><p class="rich-unavailable">Interactive plot unavailable{{ figure.data ? ' · showing image' : '' }}</p><NotebookImages v-if="figure.data" :series="{ id: figure.id, caption: figure.caption, images: [figure] }" :shadow="shadow" /></div>
 </template>

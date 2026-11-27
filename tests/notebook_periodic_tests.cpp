@@ -51,7 +51,8 @@ static void validation() {
       {"period_seconds", "0"}, {"period_seconds", "-1"}, {"period_seconds", "31536001"},
       {"period_seconds", "\"fast\""}, {"tail_limit", "0"}, {"tail_limit", "1.5"},
       {"timing", "\"overlap\""}, {"retention", "\"latest\""}, {"store_errors", "1"},
-      {"function", "\"tick(); raise 1\""}, {"module_id", "\"jobs.child\""}}) {
+      {"function", "\"tick(); raise 1\""}, {"module_id", "\"jobs..child\""},
+      {"module_id", "\"jobs.1child\""}, {"module_id", "\"jobs/child\""}}) {
     auto bad = doc; bad.boards[0].components[0].extra[key] = value;
     rejects([&] { serialize_project_document(bad); });
   }
@@ -172,13 +173,38 @@ static void execution(const std::filesystem::path &root, const char *worker) {
         "deleting a service retires its runtime and latest result");
   sputnik_notebook_destroy(host); sputnik_notebook_control_destroy(control);
 }
+static void nested_execution(const std::filesystem::path &root, const char *worker) {
+  auto project = create_project(root, make_project_document("Nested jobs"));
+  create_project_module(&project, {"jobs.deep.tasks", "modules/jobs/deep/tasks.s", {}},
+      "package jobs.deep.tasks\ndef answer(): 42\n");
+  auto document = project.document;
+  document.version = 2;
+  document.boards = {parse_project_board(R"({"id":"nested","title":"Nested","sheet":"main","columns":1,"components":[
+    {"id":"action","kind":"action","title":"Action","module_id":"jobs.deep.tasks","function":"answer"},
+    {"id":"timer","kind":"periodic_work","title":"Work","module_id":"jobs.deep.tasks","function":"answer"}]})")};
+  save_project(&project, document);
+  auto *host = sputnik_notebook_open(root.c_str(), 0, nullptr, nullptr);
+  check(host, "open nested module fixture");
+  auto *control = worker ? sputnik_notebook_enable_worker(host, worker, nullptr) : nullptr;
+  check(!worker || control, "enable nested module worker");
+  for (const auto &entry : {std::pair{"action_run", "action"}, std::pair{"periodic_run", "timer"}}) {
+    succeeds(host, entry.first, entry.second, "nested");
+    const auto expected = std::string("\"id\":\"nested:") + entry.second + "\",\"ok\":true,\"result\":\"42\"";
+    check(snapshot(host).find(expected) != std::string::npos,
+          "actions and periodic work must call nested module autoexports: " + snapshot(host));
+  }
+  sputnik_notebook_destroy(host); sputnik_notebook_control_destroy(control);
+}
+
 int main(int argc, char **argv) {
   alarm(40);
   char pattern[] = "/tmp/sputnik-periodic-XXXXXX";
   const auto root = std::filesystem::path(mkdtemp(pattern));
   try {
     validation(); execution(root / "local.sputnikbook", nullptr);
+    nested_execution(root / "nested-local.sputnikbook", nullptr);
     if (argc > 1) execution(root / "worker.sputnikbook", argv[1]);
+    if (argc > 1) nested_execution(root / "nested-worker.sputnikbook", argv[1]);
     std::filesystem::remove_all(root);
     std::cout << "notebook periodic tests passed\n";
   } catch (const std::exception &error) {

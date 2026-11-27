@@ -115,12 +115,12 @@ struct NotebookWelcomeView: View {
                                 get: { library.expandedProjects.contains(project.id) },
                                 set: { if $0 { library.expandedProjects.insert(project.id) }
                                        else { library.expandedProjects.remove(project.id) } }
-                            )) {
+                            ), open: {
                                 library.refresh()
                                 if library.projects.first(where: { $0.id == project.id })?.missing == false {
                                     openLibraryProject(project.url)
                                 }
-                            }
+                            }, remove: { library.remove(project) })
                             if project.id != sorted.last?.id {
                                 Divider().overlay(NotebookPalette.rule.opacity(0.4))
                             }
@@ -158,6 +158,7 @@ struct NotebookLibraryProjectRow: View {
     let project: NotebookLibraryProject
     @Binding var expanded: Bool
     let open: () -> Void
+    let remove: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -186,6 +187,16 @@ struct NotebookLibraryProjectRow: View {
                 Button { reveal() } label: { Image(systemName: "folder") }
                     .buttonStyle(.borderless).disabled(project.missing)
                     .help("Show in Finder").accessibilityLabel("Show \(project.title) in Finder")
+                Button(action: remove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 20, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Remove from Library. The notebook stays on disk.")
+                .accessibilityLabel("Remove \(project.title) from Library")
+                .accessibilityIdentifier("library-remove:\(project.path)")
             }
             .padding(.vertical, 12)
             if expanded {

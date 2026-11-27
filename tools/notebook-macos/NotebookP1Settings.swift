@@ -32,6 +32,7 @@ struct NotebookP1Settings: Codable {
     var preset_inputs: [String]? = nil
     var presets: [NotebookParameterPreset]? = nil
     var series: [NotebookChartSeries]? = nil
+    var chart_style: String? = nil
 }
 
 extension NotebookBoardComponent {
@@ -64,5 +65,18 @@ extension NotebookBoardComponent {
         }
         let object: [String: Any] = ["module": module_id ?? "", "function": function ?? "", "source": moduleSource, "arguments": arguments]
         return (try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)) ?? Data()
+    }
+}
+
+struct NotebookMetricValue {
+    let text: String
+    let number: Double?
+    static func make(_ source: String?, settings: NotebookP1Settings) -> Self {
+        guard let source, let number = Double(source), number.isFinite else { return Self(text: "Unavailable", number: nil) }
+        let scaled = settings.percentage == true ? number * 100 : number
+        guard scaled.isFinite else { return Self(text: "Out of range", number: number) }
+        let precision = max(0, min(12, settings.precision ?? 2))
+        let text = settings.percentage != true && Int64(source) != nil && settings.precision == nil ? source : scaled.formatted(.number.precision(.fractionLength(precision)))
+        return Self(text: text + (settings.percentage == true ? "%" : "") + (settings.unit.map { " \($0)" } ?? ""), number: number)
     }
 }

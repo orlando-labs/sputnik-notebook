@@ -1,11 +1,13 @@
 import { parseNotebook } from './notebook'
 import type { FileEdit } from './sources'
+import type { SheetGrants } from './permissions'
 
 export interface SaveCommand { command_id: string; base_revision: string; document: string; changes: Record<string, FileEdit | null> }
 export interface DraftRecord {
   id: string; account: string; project: string; updated: number; base_revision: string; base_document: string
   document: string; changes: Record<string, FileEdit | null>; pending: SaveCommand | null
   sheet: string; file: string; board: string
+  sheet_grants?: SheetGrants
 }
 const lifetime = 30 * 86400000
 export const journalLimit = 96 * 1024 * 1024
@@ -33,6 +35,8 @@ export function validDraft(value: DraftRecord, account: string, project: string)
       !!path && new TextEncoder().encode(path).length <= 1024 && path.toLowerCase() !== 'project.json' && !/[\x00-\x1f\x7f\\:]/.test(path) && !path.startsWith('/') && path.split('/').every(part => !!part && part !== '.' && part !== '..') &&
       (edit === null || (edit && typeof edit.data === 'string' && (edit.encoding === 'utf8' ? new TextEncoder().encode(edit.data).length <= 1048576 : edit.encoding === 'base64' && base64(edit.data)))))
     if (!edits(value.changes)) return false
+    if (value.sheet_grants && (typeof value.sheet_grants !== 'object' || Array.isArray(value.sheet_grants) || Object.keys(value.sheet_grants).length > 2048 ||
+      !Object.values(value.sheet_grants).every(grants => Array.isArray(grants) && grants.length <= 128 && grants.every(grant => typeof grant === 'string' && grant.length <= 32768 && !/[\r\n\0]/.test(grant))))) return false
     if (value.pending && (!/^[a-zA-Z0-9_-]{1,128}$/.test(value.pending.command_id) || value.pending.base_revision !== value.base_revision || typeof value.pending.document !== 'string' || !edits(value.pending.changes))) return false
     if (value.pending) parseNotebook({ revision: value.base_revision, document: value.pending.document })
     return new Blob([JSON.stringify(value)]).size <= journalLimit

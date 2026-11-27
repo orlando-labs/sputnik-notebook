@@ -41,7 +41,7 @@ alongside a new error result. No runtime Value or lazy callback reaches the UI.
 
 ## Retaining the previous run result
 
-By default, the macOS model keeps one last successful result per cell in memory.
+By default, the macOS and web apps keep the last successful output of each code cell durably.
 Editing source, starting another run, cancellation or a new error leaves that
 snapshot available in the sheet and board Result Inspector. It is explicitly
 labelled **PREVIOUS RUN RESULT**; a result rendered as a table has a **Result from
@@ -54,18 +54,31 @@ the previous run**. It is enabled by default; changing it saves the boolean
 `retain_cell_results` in this book's `project.json`, independently from unsaved
 cell/module sources. Disabling it immediately drops the retained snapshots and
 hides stale results, while fresh results remain visible. It affects this book
-only. Captured result values are never serialized into the project.
+only. The manifest contains the option, not output bodies.
 
-Opening another notebook or reopening this one clears the in-memory cache.
-Restart Worker and applying worker grants clear the affected sheet's result
-presentation, and inert snapshots cannot restore it. A new successful evaluation
-is required. Remote clients also discard results from explicitly reset runtime
-epochs, including after reconnecting; server execution history remains intact.
-The remote registry exposes `reset_epochs` from durable reset receipts, so Force
-Stop can retain a previous result until an explicit reset. Imported historical
-results retain their run identity and cannot be relabelled current after a newer
-run fails without publishing a presentation.
+Reopening, Restart Worker and worker-policy changes restore saved outputs as
+previous-run data. Cells, boards and post-cell components share the same inert
+presentation: text, tables, displayed locals, figures, images, audio, progress,
+numeric chart samples and completed timings. Source is never executed on load;
+VM bindings, exports, subscriptions, running timers and audio-control commands
+are never restored. Current diagnostics remain separate from saved results.
 
-Checks: `make test-notebook-results`, worker round-trip/end-to-end tests, isputnik,
+Local books store atomic, versioned presentations in `.notebook-results`, with
+source hashes and stable sheet/cell IDs. Limits are 128 MiB per sheet and 256 MiB
+per book; corrupt, oversized or symlinked files do not prevent source opening.
+Remote/web books retain per-cell pointers to immutable server run artifacts,
+independently of reset runtime epochs. At most 20 artifact-bearing runs per book
+are protected, also bounded by the configured run-count policy. Web clients keep
+at most 32 MiB of saved cell presentations in memory. The remote registry exposes
+`saved_artifacts`; the `run.artifacts` RPC reads one sheet's index. Existing server
+artifacts are indexed by a one-time migration. Turning retention off clears these
+pointers and local snapshots; turning it back on requires a new successful run.
+
+Checks: `make test-notebook-saved-artifacts` covers local persistence and remote
+index migration/reset/opt-out. The macOS model suite covers restored rich channels;
+its `--remote-saved-results` mode is exercised against a real Remote Core through
+`tests/run-remote-tests ... artifacts --vm --ui-test .../notebook_macos_model_tests`.
+The web boards suite covers reload/reset, cells, boards, post-cell, error fallback,
+opt-out and project ownership. Additional checks: `make test-notebook-results`, worker round-trip/end-to-end tests, isputnik,
 native bridge and model regressions. For an isolated visual fixture, run
 `build/notebook_macos_result_tests --interactive`; this does not touch any project.

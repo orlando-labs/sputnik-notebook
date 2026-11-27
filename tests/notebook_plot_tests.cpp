@@ -241,6 +241,43 @@ int main(int argc, char **argv) {
   require(state(host).find("maximum must exceed minimum") != std::string::npos, "reversed limits rejected");
   command(host, "source", "figure().view(x: [1])\n"); command(host, "run_all");
   require(state(host).find("minimum, maximum") != std::string::npos, "invalid axis pair rejected");
+  command(host, "source", "from notebook.ui import Figure\n"
+      "p = figure(width: 320, height: 240).line([[0, 0], [1, 1]])\n"
+      "notebook.show(p, id: \"plain\", order: 0)\n"
+      "notebook.show(Figure(p, shadow: true, legend: [{name: \"train\", color: \"#a7513f\"}]), id: \"lifted\", order: 1)\n42\n");
+  command(host, "run_all");
+  const auto styled = displays(state(host));
+  require(styled.find("\"shadow\":true") != std::string::npos && styled.find("\"shadow\":false") != std::string::npos,
+          "Figure wrapper publishes its host-only shadow property");
+  const auto first = styled.find("\"data\":\"");
+  const auto next = styled.find("\"data\":\"", first + 8);
+  require(first != std::string::npos && next != std::string::npos &&
+          styled.substr(first + 8, styled.find('"', first + 8) - first - 8) ==
+          styled.substr(next + 8, styled.find('"', next + 8) - next - 8),
+          "enabling shadow leaves the exported PNG bytes identical");
+  require(styled.find("\\\"version\\\":2") != std::string::npos,
+          "Figure wrapper retains the interactive source scene");
+  require(styled.find("\\\"legend\\\":[") != std::string::npos,
+          "legend is attached to the numerical scene, not published as a separate image");
+  command(host, "source", "from notebook.ui import Figure\n"
+      "p = figure(width: 640, height: 420).line([[0, 0], [1, 1]])\n"
+      "notebook.show(Figure(p, shadow: true, legend: [{name: \"train\", color: \"#a7513f\"}]), id: \"live-scene\", live: true, throttle_ms: 0)\n"
+      "p = p.line([[0, 0], [1, 2]], stroke: \"#245b73\")\n"
+      "notebook.show(Figure(p, shadow: true, legend: [{name: \"validation\", color: \"#245b73\"}]), id: \"live-scene\", live: true, throttle_ms: 0)\n42\n");
+  command(host, "run_all");
+  const auto liveScene = displays(state(host));
+  require(liveScene.find("\\\"legend\\\":[") != std::string::npos && liveScene.find("validation") != std::string::npos &&
+          liveScene.find("\\\"kind\\\":\\\"line\\\"") != std::string::npos &&
+          liveScene.find("\"id\":\"live-scene\"") == liveScene.rfind("\"id\":\"live-scene\""),
+          "live updates replace one numerical scene while preserving its attached legend");
+  command(host, "source", "from notebook.ui import Figure\n"
+      "p = figure(width: 320, height: 240).line([[0, 0], [1, 1]])\n"
+      "notebook.show(Figure(p.render(format: :png), shadow: true), id: \"live\", throttle_ms: 0)\n"
+      "notebook.show(Figure(p.render(format: :png), shadow: false), id: \"live\", throttle_ms: 0)\n42\n");
+  command(host, "run_all");
+  require(displays(state(host)).find("\"shadow\":true") == std::string::npos &&
+          displays(state(host)).find("\"shadow\":false") != std::string::npos,
+          "live raster Figure replacement can remove the shadow");
   sputnik_notebook_destroy(host);
   scoped_plot_tests(directory, argv[1]);
   std::filesystem::remove_all(directory);

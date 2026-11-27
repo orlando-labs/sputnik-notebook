@@ -45,6 +45,208 @@ async function release(page: Page, id: string) {
 }
 const cell = (id: string, source: string, mode = 'manual') => ({ id, kind: 'code', mode, source })
 
+test('live chart shadows render on the plot and survive designer save and reopen', async ({ page }) => {
+  await login(page)
+  const source = 'notebook.chart_point("loss", 0, 1)\nnotebook.chart_point("loss", 1, 2)\nnotebook.chart_point("validation", 0, 2)\nnotebook.chart_point("validation", 1, 3)\n42\n'
+  const { project } = await book(page, [{ id: 'main', title: 'Main', cells: [cell('1', source)] }], [board('charts', 'Charts', 'main', [
+    { id: 'single', kind: 'live_chart', title: 'Single chart', chart_id: 'loss', shadow: true },
+    { id: 'combined', kind: 'live_chart', title: 'Combined chart', p1: { series: [
+      { id: 'loss', title: 'Loss', stroke: '#86505f' }, { id: 'validation', title: 'Validation', stroke: '#245b73' },
+    ] } },
+  ])])
+  try {
+    await page.goto(`/projects/${project.id}`)
+    await page.getByRole('button', { name: 'Run All', exact: true }).click()
+    await expect(page.getByLabel('Cell result', { exact: true })).toHaveText('42')
+    await openBoard(page, 'Charts')
+    const single = card(page, 'single').locator('.plot-container'), combined = card(page, 'combined').locator('.plot-container')
+    await expect(single).toHaveClass(/figure-shadow/)
+    expect(await single.evaluate(element => getComputedStyle(element).boxShadow)).not.toBe('none')
+    await expect(combined).not.toHaveClass(/figure-shadow/)
+    await page.getByRole('button', { name: 'Design board Charts', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Select Combined chart', exact: true }).click()
+    await dialog.getByLabel('Chart shadow', { exact: true }).check()
+    await dialog.getByRole('button', { name: 'Update notebook draft', exact: true }).click()
+    await page.getByRole('button', { name: 'Save notebook', exact: true }).click()
+    await expect(page.getByTestId('notebook-save-status')).toHaveText('All changes saved')
+    expect(JSON.parse((await stored(page, project.id)).document).boards[0].components[1].shadow).toBe(true)
+    await page.reload(); await openBoard(page, 'Charts')
+    await expect(combined).toHaveClass(/figure-shadow/)
+    await page.getByRole('button', { name: 'Design board Charts', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Select Combined chart', exact: true }).click()
+    await expect(dialog.getByLabel('Chart shadow', { exact: true })).toBeChecked()
+    await dialog.getByLabel('Chart shadow', { exact: true }).uncheck()
+    await dialog.getByRole('button', { name: 'Update notebook draft', exact: true }).click()
+    await expect(combined).not.toHaveClass(/figure-shadow/)
+  } finally { await release(page, project.id) }
+})
+
+test('image height limits constrain all sizing modes and survive designer save and clear', async ({ page }) => {
+  test.setTimeout(60_000)
+  await login(page)
+  const frames = [32, 64].map(width => `{data: [${Array(width * 32).fill(255).join(',')}], width: ${width}, height: 32, format: :gray}`)
+  const components = ['image', 'image_carousel'].flatMap(kind => ['fit', 'fill', 'auto-height'].map(mode => ({
+    id: `${kind}_${mode.replace('-', '_')}`, kind, title: `${kind} ${mode}`, image_id: 'tiny', image_mode: mode, image_max_height: 128,
+  })))
+  const { project } = await book(page, [{ id: 'main', title: 'Main', cells: [cell('1', `notebook.images("tiny", [${frames.join(',')}])\n`)] }], [board('images', 'Images', 'main', components)])
+  try {
+    await page.goto(`/projects/${project.id}`)
+    await page.getByRole('button', { name: 'Run All', exact: true }).click()
+    await openBoard(page, 'Images')
+    for (const component of components) {
+      const image = card(page, component.id).getByRole('img')
+      await expect(image).toBeVisible()
+      const size = await image.boundingBox()
+      expect(size!.height).toBeGreaterThan(120); expect(size!.height).toBeLessThanOrEqual(128)
+      expect(size!.width).toBeLessThanOrEqual(128)
+    }
+    const carousel = card(page, 'image_carousel_fill')
+    await carousel.getByRole('button', { name: 'Next image', exact: true }).click()
+    await expect(carousel.getByLabel('Image position')).toHaveText('2 / 2')
+    const second = await carousel.getByRole('img').boundingBox()
+    expect(second!.width).toBeGreaterThan(240); expect(second!.width).toBeLessThanOrEqual(256)
+    expect(second!.height).toBeLessThanOrEqual(128)
+    await page.getByRole('button', { name: 'Design board Images', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('tab', { name: 'Display', exact: true }).click()
+    await expect(dialog.locator('.component-palette > button').nth(0)).toHaveText('Add Image')
+    await expect(dialog.locator('.component-palette > button').nth(1)).toHaveText('Add Image Carousel')
+    await dialog.getByRole('button', { name: 'Select image fit', exact: true }).click()
+    await dialog.getByLabel('Max image height', { exact: true }).fill('64')
+    await dialog.getByRole('button', { name: 'Update notebook draft', exact: true }).click()
+    await page.getByRole('button', { name: 'Save notebook', exact: true }).click()
+    await expect(page.getByTestId('notebook-save-status')).toHaveText('All changes saved')
+    await page.reload(); await openBoard(page, 'Images')
+    expect(JSON.parse((await stored(page, project.id)).document).boards[0].components[0].image_max_height).toBe(64)
+    expect((await card(page, 'image_fit').getByRole('img').boundingBox())!.height).toBeLessThanOrEqual(64)
+    await page.getByRole('button', { name: 'Design board Images', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Select image fit', exact: true }).click()
+    await dialog.getByLabel('Max image height', { exact: true }).fill('')
+    await dialog.getByRole('button', { name: 'Update notebook draft', exact: true }).click()
+    await page.getByRole('button', { name: 'Save notebook', exact: true }).click()
+    await expect(page.getByTestId('notebook-save-status')).toHaveText('All changes saved')
+    expect(JSON.parse((await stored(page, project.id)).document).boards[0].components[0].image_max_height).toBeUndefined()
+    expect((await card(page, 'image_fit').getByRole('img').boundingBox())!.height).toBeGreaterThan(128)
+  } finally { await release(page, project.id) }
+})
+
+test('rerunning clears previous errors from cells, diagnostics and board cards', async ({ page }) => {
+  await login(page)
+  const source = 'import task\nnotebook.progress("training", 1, 2, "Training", false)\ntask.sleep(3500)\nraise "training failed"\n'
+  const { project } = await book(page, [{ id: 'main', title: 'Main', cells: [cell('1', source)] }], [board('training', 'Training', 'main', [
+    { id: 'progress', kind: 'progress', title: 'Training progress', cell: '1', progress_id: 'training' },
+  ])])
+  const sheet = () => page.getByRole('navigation', { name: 'Sheets', exact: true }).getByRole('button', { name: /^Main/ }).click()
+  const failed = page.getByLabel('Cell error', { exact: true })
+  const diagnostics = page.getByTestId('code-diagnostics')
+  try {
+    await page.goto(`/projects/${project.id}`)
+    await page.getByRole('button', { name: 'Run All', exact: true }).click()
+    await expect(failed).toContainText('training failed')
+    await expect(diagnostics).toContainText('training failed')
+    const original = (await registry(page, project.id)).runs.at(-1)
+    await openBoard(page, 'Training')
+    await expect(card(page, 'progress').locator('.board-source-error')).toContainText('training failed')
+    await sheet()
+    await page.getByRole('button', { name: 'Run cell 1', exact: true }).click()
+    await expect(page.getByTestId('execution-status')).toContainText(/Running|Finishing/)
+    await expect(failed).toHaveCount(0, { timeout: 1000 })
+    await expect(diagnostics).toHaveCount(0)
+    await expect(page.locator('.execution-failure')).toHaveCount(0)
+    await openBoard(page, 'Training')
+    await expect(card(page, 'progress').locator('.board-source-error')).toHaveCount(0)
+    await expect(card(page, 'progress')).toContainText('Running')
+    await expect(card(page, 'progress').locator('.board-source-error')).toContainText('training failed')
+    await sheet()
+    await expect(failed).toContainText('training failed')
+    await page.getByRole('textbox', { name: 'Code cell 1', exact: true }).fill('import task\ntask.sleep(2000)\n42\n')
+    await page.getByRole('button', { name: 'Save notebook', exact: true }).click()
+    await expect(page.getByTestId('notebook-save-status')).toHaveText('All changes saved')
+    await page.getByRole('button', { name: 'Run All', exact: true }).click()
+    await expect(page.getByTestId('execution-status')).toContainText(/Running|Finishing/)
+    await expect(failed).toHaveCount(0, { timeout: 1000 })
+    await expect(diagnostics).toHaveCount(0)
+    await expect(page.getByLabel('Cell result', { exact: true })).toHaveText('42')
+    await page.locator('.run-history > summary').click()
+    await page.getByRole('button', { name: `View run ${original.id}`, exact: true }).click()
+    await expect(failed).toContainText('training failed')
+    await page.getByRole('button', { name: 'Show latest results', exact: true }).click()
+    await expect(failed).toHaveCount(0)
+    await expect(page.getByLabel('Cell result', { exact: true })).toHaveText('42')
+  } finally { await release(page, project.id) }
+})
+
+test('saved outputs restore cells, boards and post-cell after reset without executing source', async ({ page, browser, baseURL }) => {
+  test.setTimeout(60_000)
+  await login(page)
+  const first = { ...cell('1', 'score = 42\nprint "saved training log"\nnotebook.chart_point("loss", 0, 0.25)\nnotebook.progress("training", 10, 10, "epochs", true)\nnotebook.images("examples", [{data: [255,0,0], width: 1, height: 1, format: :rgb, caption: "Saved example"}])\nscore\n'),
+    cell_ui: { inputs: [], pre: [], post: [
+      { id: 'post_score', kind: 'metric', title: 'Post score', binding: 'score' },
+      { id: 'post_loss', kind: 'live_chart', title: 'Post loss', chart_id: 'loss' },
+      { id: 'post_image', kind: 'image', title: 'Post image', image_id: 'examples' },
+    ] } }
+  const { project } = await book(page, [{ id: 'main', title: 'Main', cells: [first, cell('2', 'score + 1\n')] }], [board('saved', 'Saved dashboard', 'main', [
+    { id: 'score', kind: 'metric', title: 'Saved score', cell: '1', binding: 'score' },
+    { id: 'loss', kind: 'live_chart', title: 'Saved loss', chart_id: 'loss' },
+    { id: 'images', kind: 'image_carousel', title: 'Saved examples', image_id: 'examples' },
+  ])])
+  const index = async () => {
+    const response = await request(page, `${execution(project.id)}/artifacts?sheet_id=main`)
+    expect(response.status()).toBe(200); return (await response.json()).artifacts
+  }
+  async function setting(enabled: boolean) {
+    const saved = await stored(page, project.id), document = JSON.parse(saved.document)
+    document.retain_cell_results = enabled
+    const response = await request(page, `/api/projects/${project.id}/notebook`, 'PUT', { command_id: crypto.randomUUID(), base_revision: saved.revision, document: JSON.stringify(document) })
+    expect(response.status(), await response.text()).toBe(200)
+    await page.reload()
+  }
+  try {
+    await page.goto(`/projects/${project.id}`)
+    await page.getByRole('button', { name: 'Run All', exact: true }).click()
+    await expect(page.getByLabel('Post score value', { exact: true })).toHaveText('42')
+    await expect(page.getByLabel('Cell result', { exact: true }).last()).toHaveText('43')
+    await expect.poll(async () => (await index()).length).toBe(2)
+    const initial = await index()
+    await release(page, project.id)
+    const posts: string[] = []
+    page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/execution/runs')) posts.push(request.url()) })
+    await page.reload()
+    await expect(page.getByLabel('Post score value', { exact: true })).toHaveText('42')
+    await expect(page.getByLabel('Cell result', { exact: true }).last()).toHaveText('43')
+    await expect(page.getByTestId('cell-presentation').last()).toContainText('Previous run · saved outputs')
+    await expect(page.getByRole('region', { name: 'Post loss', exact: true }).getByRole('img')).toBeVisible()
+    await expect(page.getByTestId('cell-display-component').filter({ hasText: 'Post image' }).locator('img')).toHaveCount(1)
+    await openBoard(page, 'Saved dashboard')
+    await expect(page.getByLabel('Saved score value', { exact: true })).toHaveText('42')
+    await expect(card(page, 'loss').getByRole('img')).toBeVisible()
+    await expect(card(page, 'images').locator('img')).toHaveCount(1)
+    await expect(card(page, 'score')).toContainText('Previous run · saved outputs')
+    await page.getByTestId('notebook-board').screenshot({ path: '../build/saved-artifacts-board.png' })
+    expect(posts).toEqual([])
+    expect(await index()).toEqual(initial)
+    await page.getByRole('navigation', { name: 'Sheets', exact: true }).getByRole('button', { name: /^Main/ }).click()
+    await page.getByRole('button', { name: 'Run cell 2', exact: true }).click()
+    await expect(page.getByLabel('Cell error', { exact: true }).last()).toContainText('score')
+    await expect(page.getByLabel('Cell result', { exact: true }).last()).toHaveText('43')
+    expect(await index()).toEqual(initial)
+    await page.reload()
+    await expect(page.getByLabel('Cell error', { exact: true }).last()).toContainText('score')
+    await expect(page.getByLabel('Post score value', { exact: true })).toHaveText('42')
+    await expect(page.getByLabel('Cell result', { exact: true }).last()).toHaveText('43')
+    await setting(false)
+    expect(await index()).toEqual([])
+    await expect(page.getByLabel('Cell result', { exact: true })).toHaveCount(0)
+    await setting(true)
+    expect(await index()).toEqual([])
+    await expect(page.getByLabel('Cell result', { exact: true })).toHaveCount(0)
+    const context = await browser.newContext({ baseURL }), bob = await context.newPage()
+    try { await login(bob, 'Bob'); expect((await request(bob, `${execution(project.id)}/artifacts?sheet_id=main`)).status()).toBe(404) }
+    finally { await context.close() }
+  } finally { await release(page, project.id) }
+})
+
 test('existing boards open inertly with legacy/row layouts, nested panels and explicit unavailable components', async ({ page }) => {
   await login(page)
   const components = [
@@ -98,6 +300,7 @@ test('existing boards open inertly with legacy/row layouts, nested panels and ex
     await page.getByRole('button', { name: 'Open Sheet', exact: true }).click(); await expect(page.getByTestId('notebook-board')).toHaveCount(0)
     await expect(page.getByRole('textbox', { name: 'Code cell 1', exact: true })).toBeVisible()
     await openBoard(page, 'Dashboard'); await page.getByRole('button', { name: 'New sheet', exact: true }).click()
+    await page.getByRole('button', { name: 'Create sheet', exact: true }).click()
     await expect(page.getByTestId('notebook-board')).toHaveCount(0)
     await expect(page.getByRole('textbox', { name: 'Sheet title', exact: true })).toHaveValue('Sheet 2')
   } finally { await release(page, project.id) }
@@ -123,6 +326,37 @@ test('board parameters use explicit Apply, remain cold until Run and protect hid
     await card(page, 'tabs').getByRole('tab', { name: 'Value', exact: true }).click(); await expect(page.getByLabel('Computed score value', { exact: true })).toHaveText('12')
     expect((await runHistory(page, project.id)).runs.map((item: any) => item.action)).toEqual(['run_all', 'inputs'])
     expect(await stored(page, project.id)).toEqual(notebook)
+  } finally { await release(page, project.id) }
+})
+
+test('progress ETA follows saved per-component visibility and disappears at completion', async ({ page }) => {
+  await login(page)
+  const components = [
+    { id: 'eta', kind: 'progress', title: 'With ETA', cell: '1', progress_id: 'work', show_eta: false },
+    { id: 'hidden', kind: 'progress', title: 'Without ETA', cell: '1', progress_id: 'work', show_eta: false },
+  ]
+  const source = 'import task\nnotebook.progress("work", 0, 4, "Work", false)\ntask.sleep(100)\nnotebook.progress("work", 1, 4, "Work", false)\ntask.sleep(3000)\nnotebook.progress("work", 4, 4, "Work", true)\n'
+  const { project } = await book(page, [{ id: 'main', title: 'Main', cells: [cell('1', source)] }], [board('eta', 'ETA', 'main', components)])
+  try {
+    await page.goto(`/projects/${project.id}`)
+    await openBoard(page, 'ETA')
+    await page.getByRole('button', { name: 'Design board ETA', exact: true }).click()
+    const designer = page.getByRole('dialog', { name: 'Board Designer', exact: true })
+    await designer.getByRole('button', { name: 'Select With ETA', exact: true }).click()
+    await expect(designer.getByLabel('Show ETA', { exact: true })).not.toBeChecked()
+    await designer.getByLabel('Show ETA', { exact: true }).check()
+    await designer.getByRole('button', { name: 'Update notebook draft', exact: true }).click()
+    await page.getByRole('button', { name: 'Save notebook', exact: true }).click()
+    await expect(page.getByTestId('notebook-save-status')).toHaveText('All changes saved')
+    const saved = JSON.parse((await stored(page, project.id)).document)
+    expect(saved.boards[0].components.map((item: any) => item.show_eta)).toEqual([true, false])
+    await page.reload()
+    await openBoard(page, 'ETA')
+    await page.getByRole('button', { name: 'Run Sheet', exact: true }).click()
+    await expect(card(page, 'eta').getByTestId('progress-eta')).toContainText('ETA')
+    await expect(card(page, 'hidden').getByTestId('progress-eta')).toHaveCount(0)
+    await expect(card(page, 'eta')).toContainText('Finished')
+    await expect(card(page, 'eta').getByTestId('progress-eta')).toHaveCount(0)
   } finally { await release(page, project.id) }
 })
 

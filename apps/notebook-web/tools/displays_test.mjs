@@ -11,6 +11,10 @@ try {
   }
   const { displayError, metricValue, automaticRich, displayTables } = await import('file://' + path.join(root, 'displays.mjs'))
   const { parseDocumentJSON, documentJSON } = await import('file://' + path.join(root, 'document-json.mjs'))
+  for (const kind of ['image', 'image_carousel']) {
+    for (const image_max_height of [undefined, 1, 32, 128.5, 4096]) assert.equal(displayError({ id: 'image', title: 'Image', kind, image_max_height }), '')
+    for (const image_max_height of [0, -32, 4097, NaN, Infinity, true, '128', null]) assert.match(displayError({ id: 'image', title: 'Image', kind, image_max_height }), /Max image height/)
+  }
   const { chartsFigure } = await import('file://' + path.join(root, 'telemetry.mjs'))
   const { parseScene } = await import('file://' + path.join(root, 'plot.mjs'))
   assert.equal(metricValue('9223372036854775807').text, '9223372036854775807')

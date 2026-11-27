@@ -66,7 +66,7 @@ test('Run All, single-cell run, output, failure, provenance and history', async 
     const cells = page.getByTestId('notebook-cell')
     await expect(cells.nth(0).getByLabel('Cell result', { exact: true })).toHaveText('21')
     await expect(cells.nth(1).getByLabel('Cell result', { exact: true })).toHaveText('42')
-    await expect(cells.nth(1).getByLabel('Cell output', { exact: true })).toHaveText('computed\n')
+    await expect(cells.nth(1).getByLabel('Cell output', { exact: true })).toHaveText('computed')
     const initial = (await registry(page, project.id)).runs[0]
     await page.getByRole('textbox', { name: 'Code cell 1', exact: true }).fill('amount = 30\namount\n')
     await expect(page.getByRole('button', { name: 'Run All', exact: true })).toBeDisabled()
@@ -111,7 +111,7 @@ test('live output and accepted work survive reload and closing the page without 
   try {
     await page.goto(`/projects/${project.id}`)
     await page.getByRole('button', { name: 'Run cell 1', exact: true }).click()
-    await expect(page.getByLabel('Cell output', { exact: true })).toHaveText('working\n')
+    await expect(page.getByLabel('Cell output', { exact: true })).toHaveText('working')
     const first = (await registry(page, project.id)).runs[0]
     const posts: string[] = []
     page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/execution/runs')) posts.push(request.url()) })

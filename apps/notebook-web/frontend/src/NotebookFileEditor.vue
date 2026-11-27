@@ -5,7 +5,7 @@ import NotebookCodeEditor from './NotebookCodeEditor.vue'
 import NotebookMarkdown from './NotebookMarkdown.vue'
 import { api } from './api'
 import type { CodeDiagnostic } from './diagnostics'
-const props = defineProps<{ projectId: string; file: FileView | null; path: string; moduleId?: string; autoImport: boolean; loading: boolean; writable: boolean; disabled: boolean; changed: boolean; attachment: boolean }>()
+const props = defineProps<{ projectId: string; file: FileView | null; path: string; moduleId?: string; autoImport: boolean; loading: boolean; writable: boolean; disabled: boolean; changed: boolean; attachment: boolean; bookmarkTarget?: import('./bookmarks').BookmarkTarget; revealSearch?: import('./search').SearchNavigation }>()
 const emit = defineEmits<{ text: [value: string]; autoImport: [value: boolean]; download: []; remove: []; relocate: []; reveal: [] }>()
 const markdown = computed(() => !props.moduleId && markdownDocument(props.path))
 const preview = ref(true)
@@ -37,7 +37,8 @@ watch([() => props.path, () => props.moduleId, () => props.file?.text, retry], (
       <label class="sr-only" for="project-file-source">{{ moduleId ? `Module ${moduleId}` : `File ${path}` }}</label>
       <button v-if="markdown && file.editable && writable" class="markdown-view-toggle" :aria-pressed="preview" @click="preview = !preview">{{ preview ? 'Edit Markdown' : 'Preview Markdown' }}</button>
       <NotebookMarkdown v-if="markdown && preview && file.preview !== null && !file.truncated" :source="file.preview" document />
-      <NotebookCodeEditor v-else-if="file.editable" source-id="project-file-source" class="module-source" :label="moduleId ? `Module ${moduleId}` : `File ${path}`" :model-value="file.text || ''" :diagnostics="check?.diagnostics" :diagnostics-truncated="check?.diagnostics_truncated" :readonly="!writable" :disabled="disabled" :sputnik="!!moduleId || path.endsWith('.s')" :markdown="markdown" :max-bytes="1048576" @update:model-value="emit('text', $event)" />
+      <template v-else-if="moduleId && !file.editable && revealSearch"><p class="source-note">Read-only search snapshot · this source exceeds the file editor limit.</p><NotebookCodeEditor source-id="project-file-source" :label="`Module ${moduleId}`" :model-value="revealSearch.text" :reveal-search="revealSearch" readonly /></template>
+      <NotebookCodeEditor v-else-if="file.editable" :bookmark-target="bookmarkTarget" source-id="project-file-source" :reveal-search="revealSearch" class="module-source" :label="moduleId ? `Module ${moduleId}` : `File ${path}`" :model-value="file.text || ''" :diagnostics="check?.diagnostics" :diagnostics-truncated="check?.diagnostics_truncated" :readonly="!writable" :disabled="disabled" :sputnik="!!moduleId || path.endsWith('.s')" :markdown="markdown" :max-bytes="1048576" @update:model-value="emit('text', $event)" />
       <pre v-else-if="file.preview !== null" class="file-preview">{{ file.preview }}<span v-if="file.truncated">… Preview limited to 64 KiB</span></pre>
       <div v-else class="file-binary"><p>Binary file · {{ file.size.toLocaleString() }} bytes</p><p>Download the original file to open it.</p></div>
       <div class="file-editor-actions">

@@ -137,6 +137,12 @@ final class NotebookLibrary: ObservableObject {
         save()
     }
 
+    func remove(_ project: NotebookLibraryProject) {
+        projects.removeAll { $0.id == project.id }
+        expandedProjects.remove(project.id)
+        save()
+    }
+
     @discardableResult
     func add(_ urls: [URL]) -> Int {
         var known = Set(projects.map(\.path))

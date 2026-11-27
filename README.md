@@ -5,11 +5,31 @@ macOS interface. The curses console `isputnik` is built and distributed by
 [`sputnik-lang`](../sputnik-lang/README.md). Both hosts use `.sputnikbook`
 projects and the language-owned session/engine sources.
 Modules accept `.s`, `.spu`, and `.sputnik`; newly created modules use `.s`.
+Modules appear alphabetically in collapsible folders in both notebook interfaces.
+Create or rename a module as `dir1.dir2.module_name` to store it at
+`modules/dir1/dir2/module_name.s`, then use
+`from dir1.dir2.module_name import name` or `import dir1.dir2.module_name`.
+Notebook modules without an explicit `export` list export their public top-level
+functions, classes and mixins. Names starting with `_` and imported names stay
+private; an explicit `export` list, including aliases and re-exports, controls
+the public interface. Auto-import into sheets remains an explicit module setting.
 The bundled compiler and isolated workers support runtime `%for` in string-tag
 templates. External `.html.sv`, `.sql.sv`, and `.cmd.sv` files use `template`
 declarations and `source_formats` in a build manifest; notebook cells do not
 implicitly load filesystem views. See the
 [external template contract](../sputnik-lang/docs/engineering/external-templates-v1.md).
+
+## Search
+
+Use **Find…** (`⌘F`) for the current page or **Find in Notebook…** (`⌘⇧F`)
+for code and board text across the book. Search supports literal text, PCRE2
+regular expressions, case and whole-word options, with explicit module/sheet/board
+origins and navigation to source ranges or nested board components. Unsaved drafts
+participate. Expand **Replace** to replace the current occurrence and move
+next/previous, or replace all editable matches
+in the selected scope. Use `⌘⌥F` / `⌘⇧H` on macOS or `Ctrl+H` / `Ctrl+Shift+H`
+in the web app on Windows/Linux. The form designer does not embed notebook search.
+See the [search guide](docs/engineering/notebook-search.md).
 
 ## Shared execution core
 
@@ -150,7 +170,12 @@ do not trigger replacement.
 
 To enter `α_1`, type `alpha`, press Space, delete that space, then type `_1`.
 
-Optional sibling packages include `plot` and `sputniktorch`. See the
+Optional sibling packages include `plot`, `sputniktorch`, and the standalone
+[`progressbar`](https://github.com/orlando-labs/progressbar). Clone progressbar
+next to `sputnik-lang` for progress package tests and the MNIST generator.
+Enable **Show ETA** in a board progress component's settings to show estimated
+remaining time; the setting is saved per component in both macOS and web.
+See the
 [macOS guide](docs/engineering/notebook-macos-v1.md),
 [project format](../sputnik-lang/docs/engineering/notebook-project-v1.md),
 [directory dependencies](../sputnik-lang/docs/engineering/notebook-dependencies-v1.md), and
@@ -204,6 +229,12 @@ See [native installation and exact locks](../sputnik-lang/docs/engineering/packa
 New boards use project-wide numbered names (`Board 1`, `Board 2`, …); sheets use
 `Sheet 1`, `Sheet 2`, …, with a suggested stable identifier in the creation dialog.
 Numbering continues after reopening and after the highest existing numbered name.
+Drag sheets or boards within their sidebar section to change their order, or
+right-click a row and choose **Move Up / Move Down**. The web interface also
+supports **Alt+↑ / Alt+↓** on a focused row. Desktop moves save the order
+immediately without saving source drafts; in the web interface, use **Save
+notebook** to commit the reordered draft. Both orders survive reopening and keep
+the current selection and board controller bindings.
 Open **Project Inputs** in the sidebar or **Manage project inputs…** in a control's
 inspector to create or delete shared parameters. The type picker explicitly lists
 **Number (decimal)**, **Integer (Int64)**, **Boolean** and **String (text)**.

@@ -119,6 +119,7 @@ struct NotebookP1Inspector: View {
     }
     private var series: some View {
         VStack(alignment: .leading, spacing: 10) {
+            NotebookChartAppearancePicker(component: $item)
             Text("Series use separate publish_point channels with shared axes and independent history limits.").font(.caption).foregroundStyle(NotebookPalette.muted)
             ForEach(item.settings.series ?? []) { series in
                 VStack(alignment: .leading, spacing: 6) {
@@ -148,6 +149,25 @@ struct NotebookP1Inspector: View {
     }
     private func seriesBinding(_ series: NotebookChartSeries) -> Binding<NotebookChartSeries> {
         Binding(get: { item.settings.series?.first { $0.id == series.id } ?? series }, set: { value in if let i = item.settings.series?.firstIndex(where: { $0.id == series.id }) { settings.wrappedValue.series?[i] = value } })
+    }
+}
+
+struct NotebookChartAppearancePicker: View {
+    @Binding var component: NotebookBoardComponent
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NotebookPlotField(title: "Chart appearance") {
+                Picker("Chart appearance", selection: Binding(get: {
+                    NotebookLiveChartAppearance(rawValue: component.settings.chart_style ?? "") ?? .plain
+                }, set: { value in
+                    var settings = component.settings; settings.chart_style = value.rawValue; component.p1 = settings
+                })) {
+                    ForEach(NotebookLiveChartAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.labelsHidden().accessibilityIdentifier("live-chart-appearance")
+            }
+            Toggle("Chart shadow", isOn: Binding(get: { component.shadow ?? false }, set: { component.shadow = $0 }))
+                .accessibilityIdentifier("live-chart-shadow")
+        }
     }
 }
 private extension Binding where Value == String? {

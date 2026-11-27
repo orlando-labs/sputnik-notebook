@@ -1,4 +1,49 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct NotebookSidebarDrag: Codable, Transferable {
+    let document: UUID
+    let kind: String
+    let id: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "org.sputniklang.notebook-sidebar-item"))
+    }
+}
+
+private struct NotebookSidebarReordering: ViewModifier {
+    @ObservedObject var model: NotebookModel
+    let kind: String
+    let id: String
+    @State private var targeted = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if model.canReorderSidebar && (kind == "sheet" || kind == "board") {
+            content
+                .draggable(NotebookSidebarDrag(document: model.documentIdentity, kind: kind, id: id))
+                .dropDestination(for: NotebookSidebarDrag.self) { items, _ in
+                    guard items.count == 1, let item = items.first,
+                          item.document == model.documentIdentity, item.kind == kind else { return false }
+                    return model.moveSidebarItem(kind, id: item.id, to: id)
+                } isTargeted: { targeted = $0 }
+                .overlay {
+                    if targeted {
+                        RoundedRectangle(cornerRadius: 8).stroke(NotebookPalette.sputnik, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .help("Drag to reorder, or use Move Up / Move Down in the context menu")
+                .accessibilityAction(named: "Move Up") { move(-1) }
+                .accessibilityAction(named: "Move Down") { move(1) }
+        } else { content }
+    }
+
+    private func move(_ offset: Int) {
+        if let target = model.sidebarMoveTarget(kind, id: id, offset: offset) {
+            model.moveSidebarItem(kind, id: id, to: target)
+        }
+    }
+}
 
 struct NotebookView: View {
     @Environment(\.greekLetterSubstitutionEnabled) private var substituteGreekLetters
@@ -6,6 +51,7 @@ struct NotebookView: View {
 
     @State private var sidebarVisibility: NavigationSplitViewVisibility = .all
     @State private var collapsedCells = Set<String>()
+    @State private var collapsedModuleFolders = Set<String>()
     @State private var structurePrompt: StructurePrompt?
     @State private var pendingDelete: DeleteTarget?
     @State private var boardPrompt: NotebookBoard?
@@ -48,7 +94,19 @@ struct NotebookView: View {
             }
         }
         .onChange(of: collapseEligibleCells) { collapsedCells.formIntersection(collapseEligibleCells) }
-        .onChange(of: model.documentIdentity) { collapsedCells.removeAll() }
+        .onChange(of: model.documentIdentity) { collapsedCells.removeAll(); collapsedModuleFolders.removeAll() }
+        .onChange(of: model.documentIdentity) { model.search.reset(); model.searchVisible = false }
+        .onReceive(model.$snapshot) { _ in
+            DispatchQueue.main.async { if model.searchVisible { model.search.schedule(model.scopedSearchFields()) } }
+        }
+        .onChange(of: activeTab?.id) { _, id in
+            if let id, id.hasPrefix("module:") {
+                let parts = id.dropFirst("module:".count).split(separator: ".")
+                for index in parts.indices.dropLast() {
+                    collapsedModuleFolders.remove(parts[...index].joined(separator: "."))
+                }
+            }
+        }
         .onChange(of: model.cellNavigation) {
             if let location = model.cellNavigation?.location {
                 collapsedCells.remove(location.tab + ":" + location.cell)
@@ -93,17 +151,18 @@ struct NotebookView: View {
             Text("The cell and its source will be removed from this sheet.")
         }
         .sheet(item: $structurePrompt) { prompt in
-            StructurePromptSheet(prompt: prompt) { name in
-                if prompt.kind == .sheet {
-                    model.perform("new_named_sheet", text: name, commandCellID: newSheetID())
-                } else {
+            if prompt.kind == .sheet {
+                NotebookNewSheetView(model: model, name: prompt.title)
+            } else {
+                StructurePromptSheet(prompt: prompt) { name in
                     model.perform("new_module", text: name)
+                    structurePrompt = nil
+                } onCancel: {
+                    structurePrompt = nil
                 }
-                structurePrompt = nil
-            } onCancel: {
-                structurePrompt = nil
             }
         }
+        .sheet(isPresented: $model.showPermissionReview) { NotebookPermissionReviewView(model: model) }
         .sheet(item: $cellIDTarget) { target in
             NotebookCellIDEditor(model: model, cell: target.cell, tab: target.tab)
         }
@@ -150,7 +209,7 @@ struct NotebookView: View {
                 Text(tab.kind == "module" ? "Rename Module" : "Rename Sheet").font(.title2)
                 TextField(tab.kind == "module" ? "Module name" : "Sheet name", text: $sheetName).textFieldStyle(.roundedBorder)
                 if tab.kind == "module" {
-                    Text("Spaces and hyphens become underscores. Renaming saves the current source with a matching filename. Update imports in other modules before running.")
+                    Text("Use dots to move a module into folders, for example models.image.encoder. Spaces and hyphens become underscores. Renaming saves the current source and updates its package. Update imports in other modules before running.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
@@ -176,6 +235,8 @@ struct NotebookView: View {
             sidebar(snapshot)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 255, max: 310)
         } detail: {
+            HStack(spacing: 0) {
+            if model.searchVisible && !model.boardWindowFocused { NotebookSearchView(model: model); Divider() }
             VStack(spacing: 0) {
                 NotebookServerBar(model: model, remote: model.remote, sidebarVisibility: $sidebarVisibility)
                 if let page = model.bookPage {
@@ -199,6 +260,7 @@ struct NotebookView: View {
             }
             .background(NotebookPalette.canvas)
             .background(NotebookPaneSizing().frame(width: 0, height: 0))
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .navigationTitle(snapshot.title)
@@ -294,6 +356,8 @@ struct NotebookView: View {
                                         }
                                     }
                             }.buttonStyle(.plain).disabled(!model.canNavigate)
+                                .modifier(NotebookSidebarReordering(model: model, kind: "board", id: board.id))
+                                .contextMenu { sidebarMoveButtons("board", id: board.id) }
                         }
                     }
                     Button { manageInputs = true } label: {
@@ -379,15 +443,38 @@ struct NotebookView: View {
                     .foregroundStyle(NotebookPalette.muted)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
+            } else if title == "Modules" {
+                ForEach(notebookModuleSidebarEntries(tabs.map(\.title), collapsed: collapsedModuleFolders)) { entry in
+                    if entry.folder {
+                        Button {
+                            if !collapsedModuleFolders.insert(entry.path).inserted { collapsedModuleFolders.remove(entry.path) }
+                        } label: {
+                            Label(entry.name, systemImage: collapsedModuleFolders.contains(entry.path) ? "folder" : "folder.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(NotebookPalette.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, CGFloat(entry.depth) * 14)
+                        .accessibilityLabel("Module folder " + entry.path)
+                        .accessibilityValue(collapsedModuleFolders.contains(entry.path) ? "Collapsed" : "Expanded")
+                    } else if let tab = tabs.first(where: { $0.title == entry.path }) {
+                        sidebarRow(tab, label: entry.name)
+                            .padding(.leading, CGFloat(entry.depth) * 14)
+                    }
+                }
             } else {
                 ForEach(tabs) { tab in
                     sidebarRow(tab)
+                        .modifier(NotebookSidebarReordering(model: model, kind: tab.kind,
+                                                            id: String(tab.id.dropFirst(6))))
                 }
             }
         }
     }
 
-    private func sidebarRow(_ tab: NotebookTab) -> some View {
+    private func sidebarRow(_ tab: NotebookTab, label: String? = nil) -> some View {
         let selected = model.bookPage == nil && model.activeBoard == nil && activeTab?.id == tab.id
         let modified = model.isModified(tab)
         return Button {
@@ -398,7 +485,7 @@ struct NotebookView: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? NotebookPalette.sputnik : NotebookPalette.muted)
                     .frame(width: 17)
-                Text(tab.title)
+                Text(label ?? tab.title)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(NotebookPalette.ink)
                     .lineLimit(1)
@@ -445,9 +532,13 @@ struct NotebookView: View {
             }
         }
         .buttonStyle(.plain)
+        .help(tab.title)
+        .accessibilityLabel(tab.title)
         .disabled(!model.canNavigate)
         .contextMenu {
             if tab.kind == "sheet" {
+                sidebarMoveButtons("sheet", id: String(tab.id.dropFirst(6)))
+                Divider()
                 Button("Rename Sheet…") { sheetName = tab.title; renameTarget = tab }
                     .disabled(model.busy || model.executingCurrentWorker)
                 Button("Delete Sheet…", role: .destructive) { deleteSheetTarget = tab }
@@ -458,6 +549,17 @@ struct NotebookView: View {
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func sidebarMoveButtons(_ kind: String, id: String) -> some View {
+        ForEach([-1, 1], id: \.self) { offset in
+            Button(offset < 0 ? "Move Up" : "Move Down", systemImage: offset < 0 ? "arrow.up" : "arrow.down") {
+                if let target = model.sidebarMoveTarget(kind, id: id, offset: offset) {
+                    model.moveSidebarItem(kind, id: id, to: target)
+                }
+            }
+            .disabled(!model.canReorderSidebar || model.sidebarMoveTarget(kind, id: id, offset: offset) == nil)
+        }
     }
 
     private var bookFilesSection: some View {
@@ -521,6 +623,10 @@ struct NotebookView: View {
                 }
             }
 
+            Button { model.startSearch(notebook: true) } label: { Image(systemName: "magnifyingglass") }.help("Find in Notebook (⌘⇧F)").accessibilityLabel("Find in Notebook")
+            Button { model.bookmarksVisible.toggle() } label: { Image(systemName: "bookmark") }
+                .help("Bookmarks · F2 / ⇧F2 to navigate").accessibilityLabel("Bookmarks")
+                .popover(isPresented: $model.bookmarksVisible) { NotebookBookmarksView(model: model) }
             Spacer(minLength: 10)
 
             if model.busy {
@@ -538,7 +644,7 @@ struct NotebookView: View {
             }
             .keyboardShortcut("s", modifiers: .command)
             .help("Save this tab · ⌘S")
-            .disabled(model.busy || activeTab == nil || !(activeTab.map { model.isModified($0) } ?? false))
+            .disabled(model.busy || activeTab == nil || (!model.bookmarksModified && !(activeTab.map { model.isModified($0) } ?? false)))
             .buttonStyle(.bordered)
 
             Button {
@@ -651,6 +757,10 @@ struct NotebookView: View {
                         PositionedNotebookCell(position: $0.offset, cell: $0.element)
                     }) { item in
                         cellCard(item.cell, index: item.position, tab: tab)
+                            .environment(\.notebookSearchTable, model.searchNavigation.flatMap { request in
+                                guard request.origin.ownerId == tab.id, request.origin.cellId == item.cell.id, let table = request.origin.table else { return nil }
+                                return NotebookSearchTableRequest(id: request.id, target: table)
+                            })
                             .id(item.cell.id)
                     }
                 }
@@ -847,6 +957,7 @@ struct NotebookView: View {
                            formatting: model.formatting(for: cell, in: tab)),
                            editable: model.canEdit,
                            variables: model.textVariables(before: cell, in: tab),
+                           reveal: model.searchNavigation?.origin.ownerId == tab.id && model.searchNavigation?.origin.cellId == cell.id ? model.searchNavigation?.textReveal : nil,
                            onChange: { text, formatting in
                                model.editRichText(text, formatting: formatting, cell: cell, tab: tab)
                            },
@@ -980,6 +1091,9 @@ struct NotebookView: View {
                         errorRanges: model.source(for: cell, in: tab).utf16.elementsEqual(cell.source.utf16)
                             ? (cell.error_ranges ?? []) + model.sourceDiagnostics(for: cell, in: tab).compactMap(\.range) : [],
                         selectionRequest: selection,
+                        bookmarkedLines: model.bookmarkLines(cell: cell, tab: tab),
+                        onToggleBookmark: { model.toggleBookmark(line: $0, cell: cell, tab: tab) },
+                        onNavigateBookmark: { model.advanceBookmark($0) },
                         onFocus: { model.selectedCellID = cell.id },
                         onRun: { model.selectedCellID = cell.id; runSelected() }
                     )
@@ -1091,23 +1205,16 @@ struct NotebookView: View {
                     outputBlock(title: "Error", text: diagnostic.message, symbol: "exclamationmark.triangle.fill", tone: .red)
                         .textSelection(.enabled)
                 }
+                NotebookGrantRecoveryButton(model: model, tab: tab, message: diagnostic.message)
             }
         } else if tab.kind != "module", !cell.error.isEmpty {
             outputBlock(title: "Error", text: cell.error, symbol: "exclamationmark.triangle.fill", tone: .red)
                 .textSelection(.enabled)
+            NotebookGrantRecoveryButton(model: model, tab: tab, message: cell.error)
         }
 
         let events = model.output(for: cell, in: tab)
-        ForEach(Array(events.indices), id: \.self) { index in
-            let event = events[index]
-            outputBlock(
-                title: event.stream.uppercased(),
-                text: event.text,
-                symbol: event.stream.lowercased().contains("err") ? "exclamationmark.bubble" : "text.alignleft",
-                tone: event.stream.lowercased().contains("err") ? .red : .slate
-            )
-            .textSelection(.enabled)
-        }
+        NotebookConsoleView(model: model, output: events, tab: tab)
 
         NotebookCellDisplay(model: model, cell: cell, tab: tab, kind: .result)
     }
@@ -1362,7 +1469,7 @@ private struct StructurePromptSheet: View {
         if prompt.kind == .sheet {
             return !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && identifier.unicodeScalars.count <= 200
         }
-        return identifier.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil
+        return identifier.count <= 256 && identifier.range(of: "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$", options: .regularExpression) != nil
     }
 
     var body: some View {
@@ -1370,14 +1477,14 @@ private struct StructurePromptSheet: View {
             Text("New \(kindName)")
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
                 .foregroundStyle(NotebookPalette.ink)
-            TextField(prompt.kind == .sheet ? "Sheet name" : "Identifier", text: $identifier)
+            TextField(prompt.kind == .sheet ? "Sheet name" : "models.image.encoder", text: $identifier)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 13, design: .monospaced))
                 .onSubmit(create)
                 .accessibilityLabel(prompt.kind == .sheet ? "New sheet name" : "New module identifier")
 
             if prompt.kind == .module {
-                Label("Modules start outside the sheet environment. Save and apply them when you are ready.", systemImage: "info.circle")
+                Label("Use dots for folders: models.image.encoder is stored in modules/models/image/encoder.s. Modules start outside the sheet environment. Save and apply them when you are ready.", systemImage: "info.circle")
                     .font(.system(size: 10))
                     .foregroundStyle(NotebookPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)

@@ -26,6 +26,18 @@ export function moveSheet(document: NotebookDocument, id: string, direction: -1 
   document.sheets.splice(destination, 0, document.sheets.splice(index, 1)[0]!)
 }
 
+/** Move an existing item to the target's current position, preserving identities. */
+export function reorderSidebarItem(document: NotebookDocument, kind: 'sheet' | 'board', id: string, target: string) {
+  return kind === 'sheet' ? reorderItems(document.sheets, id, target) : reorderItems(document.boards || [], id, target)
+}
+
+function reorderItems<T extends { id: string }>(items: T[], id: string, target: string) {
+  const from = items.findIndex(item => item.id === id), to = items.findIndex(item => item.id === target)
+  if (from < 0 || to < 0 || from === to) return false
+  items.splice(to, 0, items.splice(from, 1)[0]!)
+  return true
+}
+
 export function deleteSheet(document: NotebookDocument, id: string, replacement: string) {
   const removed = document.sheets.find(sheet => sheet.id === id)
   if (!removed) throw new Error('Select a sheet to delete.')

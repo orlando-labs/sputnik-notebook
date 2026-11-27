@@ -37,7 +37,7 @@ class RichResults:
   def init(@notebooks)
 
   def figure(value):
-    base = {id: value[:id], mime: value[:mime], caption: value[:caption], width: value[:width], height: value[:height]}
+    base = {id: value[:id], mime: value[:mime], caption: value[:caption], width: value[:width], height: value[:height], shadow: value[:shadow] == true}
     if value[:mime] == "application/vnd.sputnik.table+json":
       base.merge({table: table_snapshot(value[:data])})
     else:

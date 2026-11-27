@@ -9,8 +9,9 @@ export interface DisplaySettings { unit?: string; precision?: number; percentage
 export interface CellComponent {
   id: string; kind: string; title: string; input?: string; control?: InputControl; fields?: FormField[]
   binding?: string; table_id?: string; chart_id?: string; image_id?: string; image_mode?: string; image_allow_save?: boolean
+  image_max_height?: number
   audio_id?: string; show_waveform?: boolean
-  caption?: string; x_label?: string; y_label?: string; stroke?: string; x_min?: unknown; x_max?: unknown; y_min?: unknown; y_max?: unknown; p1?: DisplaySettings
+  caption?: string; shadow?: boolean; x_label?: string; y_label?: string; stroke?: string; x_min?: unknown; x_max?: unknown; y_min?: unknown; y_max?: unknown; p1?: DisplaySettings
   [key: string]: unknown
 }
 export interface CellUI { inputs: InputDefinition[]; pre: CellComponent[]; post: CellComponent[]; [key: string]: unknown }

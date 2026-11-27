@@ -7,11 +7,12 @@ struct NotebookImageLayout: Layout {
     let ratio: Double
     let mode: String
     let height: Double?
+    var maxHeight: Double? = nil
     private func sizes(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (Double, Double, Double) {
         let width = max(1, proposal.width ?? 320)
         let footer = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         let viewport = mode == "auto-height" ? width / max(0.0001, ratio) : max(48, (height ?? 340) - footer - 12)
-        return (width, viewport, footer)
+        return (width, min(viewport, maxHeight ?? .infinity), footer)
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let (width, viewport, footer) = sizes(proposal, subviews)
@@ -37,6 +38,7 @@ struct NotebookImageView: View {
     var mode = "fit"
     var caption = ""
     var cellHeight: Double? = nil
+    var maxImageHeight: Double? = nil
     var selected: Int? = nil
     var allowSave = false
     var allowLoad = false
@@ -44,6 +46,7 @@ struct NotebookImageView: View {
     var onSelection: ((Int) -> Void)? = nil
     var onEdit: (([NotebookFigurePanel], String, Int) -> Void)? = nil
     var annotationBinding: NotebookImageAnnotationBinding? = nil
+    var shadow: Bool? = nil
     @State private var annotationEditor: NotebookImageAnnotationPresentation?
     @State private var selection = 0
     @State private var fileError: String? = nil
@@ -54,14 +57,22 @@ struct NotebookImageView: View {
         Group {
             if !series.images.isEmpty {
                 let panel = series.images[carousel ? index : 0]
-                NotebookImageLayout(ratio: Double(panel.width) / Double(max(1, panel.height)), mode: mode, height: cellHeight) {
+                let ratio = Double(panel.width) / Double(max(1, panel.height))
+                NotebookImageLayout(ratio: ratio, mode: mode, height: cellHeight, maxHeight: maxImageHeight) {
                     GeometryReader { geometry in
                         if let image = panel.image(maxPixelSize: min(1600, max(panel.width, panel.height))) {
+                            let inset: Double = (shadow ?? panel.shadow) ? 20 : 0
+                            let imageWidth = min(max(1, geometry.size.width - inset), (maxImageHeight ?? .infinity) * ratio)
+                            let imageHeight = min(max(1, geometry.size.height - inset), maxImageHeight ?? .infinity)
                             Image(nsImage: image).resizable()
                                 .interpolation(panel.width <= 64 && panel.height <= 64 ? .none : .high)
                                 .aspectRatio(contentMode: mode == "fill" ? .fill : .fit)
+                                .frame(width: imageWidth, height: imageHeight)
+                                .clipped()
+                                .modifier(NotebookFigureShadow(enabled: shadow ?? panel.shadow))
+                                .padding((shadow ?? panel.shadow) ? 10 : 0)
                                 .frame(width: geometry.size.width, height: geometry.size.height)
-                                .clipped().accessibilityLabel(panel.caption.isEmpty ? "Image \(index + 1)" : panel.caption)
+                                .accessibilityLabel(panel.caption.isEmpty ? "Image \(index + 1)" : panel.caption)
                         } else {
                             Label("Image could not be decoded", systemImage: "exclamationmark.triangle")
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)

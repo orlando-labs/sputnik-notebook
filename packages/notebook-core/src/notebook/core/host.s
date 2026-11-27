@@ -1,5 +1,9 @@
 package notebook.core.host
 
+native def search_match(request as Str, key as Str) -> Str from "nb_core_search" blocking
+native def cancel_search(key as Str) -> Bool from "nb_core_cancel_search"
+export search_match, cancel_search
+
 export Worker, pid, environment, environment_candidates, remove_environment_candidate, environment_log, presentation_snapshot, presentation_bound_snapshot, presentation_text_snapshot, book_entries, book_read, book_pack, book_text, book_base64?
 
 # Application binding to Sputnik Notebook's existing supervisor/codec.

@@ -378,6 +378,7 @@ struct RichTextEditor: View {
     var formatting: String
     var editable: Bool = true
     var variables: [NotebookTextVariable] = []
+    var reveal: NotebookTextReveal? = nil
     var onChange: (String, String) -> Void = { _, _ in }
     var onFocus: () -> Void = {}
     var onError: (String?) -> Void = { _ in }
@@ -390,6 +391,7 @@ struct RichTextEditor: View {
          formatting: String,
          editable: Bool = true,
          variables: [NotebookTextVariable] = [],
+         reveal: NotebookTextReveal? = nil,
          onChange: @escaping (String, String) -> Void = { _, _ in },
          onFocus: @escaping () -> Void = {},
          onError: @escaping (String?) -> Void = { _ in }) {
@@ -397,6 +399,7 @@ struct RichTextEditor: View {
         self.formatting = formatting
         self.editable = editable
         self.variables = variables
+        self.reveal = reveal
         self.onChange = onChange
         self.onFocus = onFocus
         self.onError = onError
@@ -438,6 +441,11 @@ struct RichTextEditor: View {
         }
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(NotebookPalette.muted.opacity(0.22)))
         .clipShape(RoundedRectangle(cornerRadius: 7))
+        .onChange(of: reveal, initial: true) {
+            guard let reveal else { return }
+            preview = false
+            DispatchQueue.main.async { controller.reveal(reveal) }
+        }
     }
 
     private var toolbar: some View {
@@ -528,6 +536,12 @@ final class RichTextEditorController: ObservableObject {
     var onFocus: () -> Void
     var onAction: ((RichTextTextView) -> Void)?
     var rememberedSelection = NSRange(location: 0, length: 0)
+    func reveal(_ request: NotebookTextReveal) {
+        guard let textView, !textView.hasMarkedText(), textView.string.utf16.elementsEqual(request.text.utf16),
+              request.range.location >= 0, NSMaxRange(request.range) <= textView.string.utf16.count else { return }
+        if request.focus { textView.window?.makeFirstResponder(textView) }
+        textView.setSelectedRange(request.range); textView.scrollRangeToVisible(request.range)
+    }
 
     init(onChange: @escaping (String, String) -> Void, onFocus: @escaping () -> Void) {
         self.onChange = onChange
@@ -959,6 +973,16 @@ private struct RichTextCodecDescriptor {
 }
 
 final class RichTextTextView: NSTextView {
+    // Cell editors have independent lifetimes inside the same notebook window.
+    // Neither text operations nor formatting closures may outlive their editor
+    // in the window's shared undo manager.
+    private let editorUndoManager = UndoManager()
+    override var undoManager: UndoManager? { editorUndoManager }
+
+    deinit {
+        editorUndoManager.removeAllActions()
+    }
+
     var isStructuralEdit = false
     var onFocus: () -> Void = {}
     var onFormatShortcut: ((RichTextEditorController.Action) -> Void)?

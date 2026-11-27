@@ -5,11 +5,13 @@ enum NotebookCellDisplayKind: String { case result, progress, figure = "plot", t
 /// Sheet output is an adapter to the same components placed in a board grid.
 /// Empty output is hidden on sheets and remains an explicit slot on boards.
 struct NotebookCellDisplay: View {
+    @Environment(\.notebookSearchTable) private var searchTable
     @ObservedObject var model: NotebookModel
     let cell: NotebookCell
     let tab: NotebookTab
     let kind: NotebookCellDisplayKind
     var progressID: String = ""
+    var showETA = false
     var tableID: String = ""
     var audioID: String = ""
     var showWaveform: Bool? = nil
@@ -31,6 +33,7 @@ struct NotebookCellDisplay: View {
         }
         .onAppear(perform: updateTable)
         .onChange(of: model.presentation(for: cell, in: tab).result?.format?.table_json) { updateTable() }
+        .onChange(of: searchTable) { updateTable() }
     }
 
     @ViewBuilder private var content: some View {
@@ -58,7 +61,7 @@ struct NotebookCellDisplay: View {
         case .progress:
             let items = state.progress.filter { progressID.isEmpty || $0.id == progressID }
             if !items.isEmpty {
-                NotebookProgressView(items: items, running: state.running)
+                NotebookProgressView(items: items, running: state.running, showETA: showETA)
                     .accessibilityIdentifier("notebook-output-progress-\(cell.id)")
             } else if showEmpty {
                 waiting(progressID.isEmpty ? "Waiting for progress from \(tab.cellLabel(for: cell.id))" : "Waiting for \(progressID) from \(tab.cellLabel(for: cell.id))")
@@ -66,7 +69,8 @@ struct NotebookCellDisplay: View {
         case .figure:
             let figures = state.figures.filter { $0.mime != "application/vnd.sputnik.table+json" && $0.mime != NotebookAudioPayload.mime }
             if !figures.isEmpty {
-                NotebookFigureView(panels: figures, stale: state.running ? false : state.stale).equatable()
+                NotebookFigureView(panels: figures, stale: state.running ? false : state.stale,
+                                   shadow: selectionComponent?.shadow).equatable()
             } else if showEmpty { waiting("Run the cell to publish a figure with notebook.show(…)") }
         case .audio:
             let published = state.figures.filter { $0.mime == NotebookAudioPayload.mime && (audioID.isEmpty || $0.id == audioID) && !excludedAudioIDs.contains($0.id ?? "") && (model.selectedAsset(selectionComponent) == nil || (try? NotebookAudioPayload.decode($0.data)).map { notebookAssetID($0.data) } == model.selectedAsset(selectionComponent)) }
@@ -100,6 +104,8 @@ struct NotebookCellDisplay: View {
     private func updateTable() {
         guard kind == .table || kind == .result else { return }
         table = NotebookTableSnapshot.decode(model.presentation(for: cell, in: tab).result?.format?.table_json ?? "")
+        if let table, let target = searchTable?.target,
+           target.snapshot == notebookSearchTableVersion(columns: table.columns.map(\.id), rows: table.rows.map { ($0.id, $0.values.map(\.text)) }) { tableRepresentation = true }
     }
 
     private var previousResultLabel: some View {
@@ -122,6 +128,7 @@ struct NotebookTextCellView: View {
     var markdown = false
     var editable = true
     var variables: [NotebookTextVariable] = []
+    var reveal: NotebookTextReveal? = nil
     var onChange: (String, String) -> Void = { _, _ in }
     var onFocus: () -> Void = {}
     var onError: (String?) -> Void = { _ in }
@@ -131,7 +138,7 @@ struct NotebookTextCellView: View {
     var body: some View {
         if mode == .run {
             RichTextPreview(text: content.source, formatting: content.formatting,
-                            variables: variables, markdown: markdown)
+                            variables: variables, markdown: markdown, reveal: reveal)
         } else if markdown {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -153,7 +160,7 @@ struct NotebookTextCellView: View {
             }
         } else {
             RichTextEditor(text: content.source, formatting: content.formatting,
-                editable: editable, variables: variables, onChange: onChange,
+                editable: editable, variables: variables, reveal: reveal, onChange: onChange,
                 onFocus: onFocus, onError: onError)
         }
     }

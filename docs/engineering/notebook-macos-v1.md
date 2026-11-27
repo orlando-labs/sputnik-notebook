@@ -75,6 +75,11 @@ Missing packages retain their saved name with a separate **Missing** badge;
 opening and Finder actions are disabled until the package is restored. Availability refreshes when
 the app becomes active or the user presses Refresh.
 
+Each row has a **Remove from Library** (×) button, including missing packages.
+It removes only the catalog entry and its expanded details; the notebook stays
+on disk. Removal persists across relaunches, even when AppKit still remembers the
+URL. Opening the notebook or adding it from a folder adds it to the library again.
+
 The app stores the catalog independently of AppKit's bounded recent history in
 `NotebookProjectLibrary.v1` in its preferences. The first launch with the library
 imports recent-document URLs once, retaining their order and unavailable paths.
@@ -90,7 +95,7 @@ Canonical paths prevent duplicates across repeated scans and directory aliases.
 Unreadable subdirectories are counted in the result; failure to read the chosen
 root leaves the catalog intact. Sort order and library disclosure state persist.
 
-`make test-notebook-library` checks migration, persistence, all sort orders,
+`make test-notebook-library` checks migration, persistence, removal, all sort orders,
 missing/restored files, recursive scans, duplicates and scan failures, then renders
 the expanded, collapsed, empty and light/dark welcome views. Snapshots are written
 to `build/notebook-library/`. The model regressions also check successful/failed
@@ -225,6 +230,47 @@ Linking an external package opts into version 3.
   after the package is ready.
   **Worker Settings** offers a searchable grant catalogue and an optional target
   for each grant added to the draft.
+- Each installed Sputnik package has **Check for Updates** in its row. The check
+  uses the current execution host's registry without installing or restarting
+  workers. It shows **Up to date**, a retryable error, or **Update to VERSION…**.
+  Stable installations skip previews and withdrawn releases. The update button
+  opens that exact release in the existing installer, preserving the package's
+  storage scope and reviewing build options and permissions before installation.
+- Missing-grant diagnostics offer **Add Required Grants…** directly beside the
+  error, including native execution trust errors, cell output, board actions,
+  Periodic Work, task failures and saved run details. Its menu offers **This
+  sheet**, **All current sheets**, and **Entire notebook, always**. The review
+  lists the exact missing grants before applying the existing additive worker
+  settings flow. Only the last option creates defaults for future sheets;
+  affected workers restart, existing grants are preserved, and cells are not
+  replayed automatically. Recovery does not require a dependency catalog or
+  dependency helper.
+  Recovery lets the user edit each capability's target, use `*`, or apply
+  **Grant All Targets (=*)** within the selected scope. Empty targets, injected
+  grant lines and targets that do not cover the failed request are rejected.
+  Applying permissions preserves the original diagnostic and source highlight,
+  marks the affected error **Grants applied · rerun required**, and replaces its
+  grant menu with a rerun action. Only reevaluation clears the old failure;
+  unrelated failures keep their existing state.
+- **Dependencies → Review Permissions** collects missing permissions for the whole book. The review
+  combines previously used permissions with installed package declarations,
+  preserves their book/sheet scopes, offers **All / None**, and lets the receiver
+  edit machine-specific targets before applying the selection. Missing packages
+  must be restored and the review reloaded to discover their declarations.
+  Every grant change automatically updates `permissions.json` inside the book,
+  including revocations. The book is ready to copy at any time: no preparation,
+  separate save, or handoff setting is required. Existing local settings are
+  merged automatically when reopening the book, including incomplete portable
+  records. Existing server grants are captured automatically on connection and
+  server downloads. Connecting to a host without grants preserves the incoming
+  requests for review.
+  A new execution host automatically offers review when these requests are
+  unfulfilled. Requests never authorize execution: actual local grants remain
+  in `~/Library/Application Support/Sputnik Notebook/Remote/local-worker-grants.json`,
+  and remote grants remain in the Core's `metadata.sqlite`.
+  The **New Sheet** dialog lists installed packages' required grants with
+  **All / None** before creation. It displays inherited book grants separately;
+  **None** removes only additional selections.
 
 Text blocks have portable plain-text source plus versioned UTF-16 style ranges;
 they are not HTML, RTF, or executable cells. isputnik displays their plain text

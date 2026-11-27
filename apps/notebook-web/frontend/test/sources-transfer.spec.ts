@@ -83,6 +83,7 @@ test('documentation, nested attachments and Unicode sheets persist through noteb
   expect(await readFile((await (await download).path())!)).toEqual(payload)
 
   await page.getByRole('button', { name: 'New sheet', exact: true }).click()
+  await page.getByRole('button', { name: 'Create sheet', exact: true }).click()
   await page.getByRole('textbox', { name: 'Sheet title', exact: true }).fill('Обучение модели')
   await save(page)
   await page.reload()
@@ -177,7 +178,7 @@ test('imports reject unsafe archives and unauthorized file/dependency operations
 test('registry packages install, recover an accepted response loss, and remove through owner UI', async ({ page }) => {
   test.setTimeout(90_000)
   await login(page); const p = await project(page); await page.goto(`/projects/${p.id}`); await page.getByRole('button', { name: 'Dependencies…', exact: true }).click()
-  await page.getByLabel('Registry package', { exact: true }).fill('test/web-probe'); await page.getByRole('button', { name: 'Find package', exact: true }).click(); await expect(page.getByLabel('Version', { exact: true })).toHaveValue('1.0.0'); await expect(page.getByLabel('Build', { exact: true })).toHaveValue('source')
+  await page.getByLabel('Registry package', { exact: true }).fill('test/web-probe'); await page.getByRole('button', { name: 'Find package', exact: true }).click(); await page.getByLabel('Version', { exact: true }).selectOption('1.0.0'); await expect(page.getByLabel('Build', { exact: true })).toHaveValue('source')
   await page.getByText('Package parameters', { exact: true }).click()
   await page.getByPlaceholder('WEB_FIXTURE_DIRECTORY').fill('/tmp')
   let lost = false
@@ -201,6 +202,7 @@ test('registry packages install, recover an accepted response loss, and remove t
   await page.getByRole('button', { name: 'Dependencies…', exact: true }).click()
   page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: 'Remove package test/web-probe', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'Dependencies', exact: true })).toContainText('No Sputnik packages installed.')
   await page.getByRole('button', { name: 'Find package', exact: true }).click()
+  await page.getByLabel('Version', { exact: true }).selectOption('1.0.0')
   await expect(page.getByRole('button', { name: 'Use installed package', exact: true })).toBeEnabled()
   await page.getByLabel('Package storage', { exact: true }).selectOption('local')
   await page.getByRole('button', { name: 'Install package', exact: true }).click()

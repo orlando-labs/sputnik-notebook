@@ -22,7 +22,7 @@ export function allBoardComponents(board: NotebookBoard): BoardComponent[] {
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/
 export function commandSettingsError(component: BoardComponent, document: NotebookDocument): string {
   if (component.kind === 'action' || component.kind === 'periodic_work') {
-    if (!identifier.test(component.module_id || '') || !identifier.test(component.function || '')) return 'Choose a module and exported function.'
+    if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(component.module_id || '') || !identifier.test(component.function || '')) return 'Choose a module and exported function.'
     if (component.kind === 'action') {
       const args = component.p1?.arguments || [], names = new Set<string>(), ids = new Set<string>(); let named = false
       if (args.length > 64) return 'An action permits at most 64 arguments.'

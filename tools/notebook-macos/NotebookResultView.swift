@@ -211,6 +211,7 @@ struct NotebookResultText: NSViewRepresentable {
     let matches: [NSRange]
     let selectedMatch: Int
     var wrapsLines = true
+    var accessibilityLabel = "Result text"
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSScrollView {
@@ -232,7 +233,7 @@ struct NotebookResultText: NSViewRepresentable {
         view.textContainer?.heightTracksTextView = false
         view.textContainer?.containerSize = NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude)
         view.textContainerInset = NSSize(width: 0, height: 4)
-        view.setAccessibilityLabel("Result text")
+        view.setAccessibilityLabel(accessibilityLabel)
         scroll.documentView = view
         Self.setLineWrapping(wrapsLines, in: scroll)
         return scroll

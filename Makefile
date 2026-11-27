@@ -189,7 +189,7 @@ $(BUILD_DIR)/notebook-macos/MarkdownPreview/index.html: $(wildcard $(MAC_NOTEBOO
 $(BUILD_DIR)/notebook-macos/SputnikNotebook: $(MAC_NOTEBOOK_SWIFT) packages/notebook-core/include/notebook/core/notebook.h $(NOTEBOOK_CORE_LIBRARY) | $(BUILD_DIR)/notebook-macos/sputnik-notebook-worker $(BUILD_DIR)/notebook-macos/sputnik-notebook-remote $(BUILD_DIR)/notebook-macos/sputnik $(BUILD_DIR)/notebook-macos/AppIcon.icns $(BUILD_DIR)/notebook-macos/MarkdownPreview/index.html
 	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h $(MAC_NOTEBOOK_SWIFT) $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -framework SwiftUI -framework WebKit -lc++ $(LDFLAGS) -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o $@
 
-notebook-macos: $(BUILD_DIR)/notebook-macos/SputnikNotebook $(BUILD_DIR)/sputnik-notebook-worker $(BUILD_DIR)/sputnik-notebook-remote $(MAC_NOTEBOOK_ICON) tools/notebook-macos/Info.plist tools/notebook-macos/package-app.sh
+notebook-macos: $(BUILD_DIR)/notebook-macos/SputnikNotebook $(BUILD_DIR)/sputnik-notebook-worker $(BUILD_DIR)/sputnik-notebook-remote $(MAC_NOTEBOOK_ICON) $(wildcard tools/notebook-macos/Assets/GraphPaper/*.png) tools/notebook-macos/Info.plist tools/notebook-macos/package-app.sh
 	bash tools/notebook-macos/package-app.sh "$(BUILD_DIR)/notebook-macos/SputnikNotebook" "$(BUILD_DIR)/Sputnik Notebook.app" "$(OPENSSL_LIB_DIR)" "$(BUILD_DIR)/sputnik-notebook-worker" "$(BUILD_DIR)/sputnik-notebook-remote" "$(SPUTNIK_REMOTE_COMPILER)" "$(SPUTNIK_DIR)"
 
 .PHONY: test-notebook-build-info
@@ -206,6 +206,17 @@ $(BUILD_DIR)/notebook_plot_tests: tests/notebook_plot_tests.cpp $(NOTEBOOK_CORE_
 $(BUILD_DIR)/notebook_table_tests: tests/notebook_table_tests.cpp $(NOTEBOOK_CORE_LIBRARY)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(NOTEBOOK_CORE_LIBRARY) $(LDFLAGS) $(SPUTNIK_DYNAMIC_EXPORT_FLAGS) -o $@
 
+$(BUILD_DIR)/notebook_saved_results_tests: tests/notebook_saved_results_tests.cpp $(NOTEBOOK_CORE_LIBRARY)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(NOTEBOOK_CORE_LIBRARY) $(LDFLAGS) $(SPUTNIK_DYNAMIC_EXPORT_FLAGS) -o $@
+
+.PHONY: test-notebook-saved-results
+test-notebook-saved-results: $(BUILD_DIR)/notebook_saved_results_tests $(BUILD_DIR)/sputnik-notebook-worker
+	$(BUILD_DIR)/notebook_saved_results_tests "$(abspath $(BUILD_DIR)/sputnik-notebook-worker)"
+
+.PHONY: test-notebook-saved-artifacts
+test-notebook-saved-artifacts: test-notebook-saved-results remote-core
+	tests/run-remote-tests "$(SPUTNIK_REMOTE_COMPILER)" "$(abspath $(BUILD_DIR))" artifacts --vm
+
 .PHONY: test-notebook-table
 $(BUILD_DIR)/notebook_audio_tests: tests/notebook_audio_tests.cpp $(NOTEBOOK_CORE_LIBRARY)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(NOTEBOOK_CORE_LIBRARY) $(LDFLAGS) $(SPUTNIK_DYNAMIC_EXPORT_FLAGS) -o $@
@@ -217,10 +228,21 @@ test-notebook-audio: $(BUILD_DIR)/notebook_audio_tests
 test-notebook-table: $(BUILD_DIR)/notebook_table_tests $(BUILD_DIR)/sputnik-notebook-worker
 	$(BUILD_DIR)/notebook_table_tests "$(abspath $(BUILD_DIR)/sputnik-notebook-worker)"
 
-$(BUILD_DIR)/notebook_macos_model_tests: tests/notebook_macos_model_tests.swift tools/notebook-macos/NotebookModel.swift tools/notebook-macos/NotebookBookFiles.swift tools/notebook-macos/NotebookSourceRange.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookRemote.swift tools/notebook-macos/NotebookBoard.swift tools/notebook-macos/NotebookPackageComponents.swift tools/notebook-macos/NotebookPackageRuntime.swift tools/notebook-macos/NotebookP1Settings.swift tools/notebook-macos/NotebookPeriodicWork.swift tools/notebook-macos/NotebookTextVariable.swift tools/notebook-macos/NotebookFigure.swift tools/notebook-macos/NotebookAudio.swift tools/notebook-macos/NotebookRunHistory.swift tools/notebook-macos/NotebookResourcePolicy.swift tools/notebook-macos/NotebookRuntimeTelemetry.swift tools/notebook-macos/NotebookSelection.swift tools/notebook-macos/NotebookAudioAnnotations.swift tools/notebook-macos/NotebookPlasma.swift tools/notebook-macos/NotebookPlotScene.swift packages/notebook-core/include/notebook/core/notebook.h $(NOTEBOOK_CORE_LIBRARY)
-	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h tests/notebook_macos_model_tests.swift tools/notebook-macos/NotebookModel.swift tools/notebook-macos/NotebookBookFiles.swift tools/notebook-macos/NotebookSourceRange.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookRemote.swift tools/notebook-macos/NotebookBoard.swift tools/notebook-macos/NotebookPackageComponents.swift tools/notebook-macos/NotebookPackageRuntime.swift tools/notebook-macos/NotebookP1Settings.swift tools/notebook-macos/NotebookPeriodicWork.swift tools/notebook-macos/NotebookTextVariable.swift tools/notebook-macos/NotebookFigure.swift tools/notebook-macos/NotebookAudio.swift tools/notebook-macos/NotebookRunHistory.swift tools/notebook-macos/NotebookResourcePolicy.swift tools/notebook-macos/NotebookRuntimeTelemetry.swift tools/notebook-macos/NotebookSelection.swift tools/notebook-macos/NotebookAudioAnnotations.swift tools/notebook-macos/NotebookPlasma.swift tools/notebook-macos/NotebookPlotScene.swift $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -lc++ $(LDFLAGS) -o $@
+$(BUILD_DIR)/notebook_macos_model_tests: tests/notebook_macos_model_tests.swift tools/notebook-macos/NotebookModel.swift tools/notebook-macos/NotebookBookmarks.swift tools/notebook-macos/NotebookSearch.swift tools/notebook-macos/NotebookBookFiles.swift tools/notebook-macos/NotebookSourceRange.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookRemote.swift tools/notebook-macos/NotebookBoard.swift tools/notebook-macos/NotebookPackageComponents.swift tools/notebook-macos/NotebookPackageRuntime.swift tools/notebook-macos/NotebookP1Settings.swift tools/notebook-macos/NotebookPeriodicWork.swift tools/notebook-macos/NotebookTextVariable.swift tools/notebook-macos/NotebookFigure.swift tools/notebook-macos/NotebookAudio.swift tools/notebook-macos/NotebookRunHistory.swift tools/notebook-macos/NotebookResourcePolicy.swift tools/notebook-macos/NotebookRuntimeTelemetry.swift tools/notebook-macos/NotebookSelection.swift tools/notebook-macos/NotebookAudioAnnotations.swift tools/notebook-macos/NotebookPlasma.swift tools/notebook-macos/NotebookPlotScene.swift packages/notebook-core/include/notebook/core/notebook.h $(NOTEBOOK_CORE_LIBRARY)
+	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h tests/notebook_macos_model_tests.swift tools/notebook-macos/NotebookModel.swift tools/notebook-macos/NotebookBookmarks.swift tools/notebook-macos/NotebookSearch.swift tools/notebook-macos/NotebookBookFiles.swift tools/notebook-macos/NotebookSourceRange.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookRemote.swift tools/notebook-macos/NotebookBoard.swift tools/notebook-macos/NotebookPackageComponents.swift tools/notebook-macos/NotebookPackageRuntime.swift tools/notebook-macos/NotebookP1Settings.swift tools/notebook-macos/NotebookPeriodicWork.swift tools/notebook-macos/NotebookTextVariable.swift tools/notebook-macos/NotebookFigure.swift tools/notebook-macos/NotebookAudio.swift tools/notebook-macos/NotebookRunHistory.swift tools/notebook-macos/NotebookResourcePolicy.swift tools/notebook-macos/NotebookRuntimeTelemetry.swift tools/notebook-macos/NotebookSelection.swift tools/notebook-macos/NotebookAudioAnnotations.swift tools/notebook-macos/NotebookPlasma.swift tools/notebook-macos/NotebookPlotScene.swift $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -lc++ $(LDFLAGS) -o $@
 
 BOARD_LAYOUT_TEST_SWIFT := $(filter-out tools/notebook-macos/NotebookApp.swift,$(MAC_NOTEBOOK_SWIFT))
+
+.PHONY: test-notebook-carousel-navigation
+$(BUILD_DIR)/notebook_macos_module_tree_tests: tests/notebook_macos_module_tree_tests.swift tools/notebook-macos/NotebookModuleTree.swift
+	xcrun swiftc -swift-version 5 -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache $^ -o $@
+
+.PHONY: test-notebook-module-tree
+test-notebook-module-tree: $(BUILD_DIR)/notebook_macos_module_tree_tests
+	$<
+
+test-notebook-carousel-navigation: $(BUILD_DIR)/notebook_macos_model_tests $(BUILD_DIR)/sputnik-notebook-worker
+	$(BUILD_DIR)/notebook_macos_model_tests --carousel-navigation
 
 $(BUILD_DIR)/notebook_macos_library_tests: tests/notebook_macos_library_tests.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookWelcomeView.swift tools/notebook-macos/NotebookPalette.swift
 	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache $^ -framework AppKit -framework SwiftUI -o $@
@@ -236,6 +258,9 @@ $(BUILD_DIR)/notebook_dependencies_tests: tests/notebook_dependencies_tests.swif
 .PHONY: test-notebook-dependencies
 test-notebook-dependencies: $(BUILD_DIR)/notebook_dependencies_tests remote-core
 	$(BUILD_DIR)/notebook_dependencies_tests "$(abspath $(BUILD_DIR)/sputnik-notebook-remote)"
+.PHONY: test-notebook-grant-recovery
+test-notebook-grant-recovery: $(BUILD_DIR)/notebook_dependencies_tests $(BUILD_DIR)/sputnik-notebook-worker
+	SPUTNIK_TEST_GRANT_RECOVERY=1 $(BUILD_DIR)/notebook_dependencies_tests "$(abspath $(BUILD_DIR)/sputnik-notebook-remote)"
 .PHONY: test-notebook-package-catalog
 test-notebook-package-catalog: $(BUILD_DIR)/notebook_dependencies_tests remote-core $(BUILD_DIR)/notebook-remote-tests
 	tests/run-remote-tests "$(SPUTNIK_REMOTE_COMPILER)" "$(abspath $(BUILD_DIR))" catalog-ui --ui-test "$(abspath $(BUILD_DIR)/notebook_dependencies_tests)"
@@ -314,7 +339,7 @@ test-notebook-macos: $(BUILD_DIR)/notebook_macos_board_layout_tests
 $(BUILD_DIR)/notebook_macos_syntax_tests: tests/notebook_macos_syntax_tests.swift tools/notebook-macos/SputnikSyntax.swift tools/notebook-macos/SputnikGreekLetters.swift tools/notebook-macos/CodeEditor.swift tools/notebook-macos/NotebookPalette.swift tools/notebook-macos/NotebookSourceRange.swift
 	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache $^ -framework AppKit -framework SwiftUI -o $@
 
-LIVE_CHART_TEST_SWIFT := tools/notebook-macos/NotebookModel.swift tools/notebook-macos/NotebookBookFiles.swift tools/notebook-macos/NotebookSourceRange.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookRemote.swift tools/notebook-macos/NotebookBoard.swift tools/notebook-macos/NotebookPackageComponents.swift tools/notebook-macos/NotebookPackageRuntime.swift tools/notebook-macos/NotebookP1Settings.swift tools/notebook-macos/NotebookPeriodicWork.swift tools/notebook-macos/NotebookTextVariable.swift tools/notebook-macos/NotebookFigure.swift tools/notebook-macos/NotebookAudio.swift tools/notebook-macos/NotebookRunHistory.swift tools/notebook-macos/NotebookResourcePolicy.swift tools/notebook-macos/NotebookRuntimeTelemetry.swift tools/notebook-macos/NotebookSelection.swift tools/notebook-macos/NotebookAudioAnnotations.swift tools/notebook-macos/NotebookPlasma.swift tools/notebook-macos/NotebookPlotScene.swift tools/notebook-macos/NotebookPlotView.swift tools/notebook-macos/NotebookLiveChartView.swift tools/notebook-macos/NotebookObjectMenu.swift tools/notebook-macos/NotebookPalette.swift tools/notebook-macos/NotebookProgressView.swift
+LIVE_CHART_TEST_SWIFT := tools/notebook-macos/NotebookModel.swift tools/notebook-macos/NotebookBookmarks.swift tools/notebook-macos/NotebookSearch.swift tools/notebook-macos/NotebookBookFiles.swift tools/notebook-macos/NotebookSourceRange.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookRemote.swift tools/notebook-macos/NotebookBoard.swift tools/notebook-macos/NotebookPackageComponents.swift tools/notebook-macos/NotebookPackageRuntime.swift tools/notebook-macos/NotebookP1Settings.swift tools/notebook-macos/NotebookPeriodicWork.swift tools/notebook-macos/NotebookTextVariable.swift tools/notebook-macos/NotebookFigure.swift tools/notebook-macos/NotebookAudio.swift tools/notebook-macos/NotebookRunHistory.swift tools/notebook-macos/NotebookResourcePolicy.swift tools/notebook-macos/NotebookRuntimeTelemetry.swift tools/notebook-macos/NotebookSelection.swift tools/notebook-macos/NotebookAudioAnnotations.swift tools/notebook-macos/NotebookPlasma.swift tools/notebook-macos/NotebookPlotScene.swift tools/notebook-macos/NotebookPlotView.swift tools/notebook-macos/NotebookLiveChartView.swift tools/notebook-macos/NotebookObjectMenu.swift tools/notebook-macos/NotebookPalette.swift tools/notebook-macos/NotebookProgressView.swift
 $(BUILD_DIR)/notebook_macos_live_chart_tests: tests/notebook_macos_live_chart_tests.swift $(LIVE_CHART_TEST_SWIFT) packages/notebook-core/include/notebook/core/notebook.h $(NOTEBOOK_CORE_LIBRARY)
 	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h tests/notebook_macos_live_chart_tests.swift $(LIVE_CHART_TEST_SWIFT) $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -framework SwiftUI -lc++ $(LDFLAGS) -o $@
 
@@ -378,13 +403,31 @@ $(BUILD_DIR)/sputnik-notebook-worker: | runtime
 $(BUILD_DIR)/notebook-macos/SputnikNotebook $(BUILD_DIR)/sputnik-notebook-worker: $(SPUTNIK_LIBRARY)
 TEST_NAMES := $(notdir $(basename $(wildcard tests/*_tests.cpp))) $(ISPUTNIK_TEST_NAMES)
 .PHONY: test-core
+.PHONY: test-notebook-search
+.PHONY: test-notebook-bookmarks
+ifeq ($(UNAME_S),Darwin)
+$(BUILD_DIR)/notebook_macos_bookmarks_tests: tests/notebook_macos_bookmarks_tests.swift $(BOARD_LAYOUT_TEST_SWIFT) $(NOTEBOOK_CORE_LIBRARY)
+	xcrun swiftc -swift-version 5 -Onone -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h $< $(BOARD_LAYOUT_TEST_SWIFT) $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -framework SwiftUI -framework WebKit -lc++ $(LDFLAGS) -o $@
+test-notebook-bookmarks: $(BUILD_DIR)/notebook_macos_bookmarks_tests
+	$(BUILD_DIR)/notebook_macos_bookmarks_tests
+test-notebook-macos: test-notebook-bookmarks
+$(BUILD_DIR)/notebook_macos_search_tests: tests/notebook_macos_search_tests.swift $(BOARD_LAYOUT_TEST_SWIFT) $(NOTEBOOK_CORE_LIBRARY)
+	xcrun swiftc -swift-version 5 -Onone -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h $< $(BOARD_LAYOUT_TEST_SWIFT) $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -framework SwiftUI -framework WebKit -lc++ $(LDFLAGS) -o $@
+test-notebook-search: $(BUILD_DIR)/notebook-macos/notebook_search_tests $(BUILD_DIR)/notebook_macos_search_tests
+	$(BUILD_DIR)/notebook-macos/notebook_search_tests
+	$(BUILD_DIR)/notebook_macos_search_tests
+test-notebook-macos: test-notebook-search
+else
+test-notebook-search: $(BUILD_DIR)/core/notebook_search_tests
+	$(BUILD_DIR)/core/notebook_search_tests
+endif
 test: test-core
 ifeq ($(UNAME_S),Darwin)
 CORE_TEST_DIR := $(BUILD_DIR)/notebook-macos
-CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests,$(TEST_NAMES))
+CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_saved_results_tests,$(TEST_NAMES))
 else
 CORE_TEST_DIR := $(BUILD_DIR)/core
-CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_macos_bridge_tests notebook_board_tests notebook_periodic_tests notebook_cell_component_tests,$(TEST_NAMES))
+CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_saved_results_tests notebook_macos_bridge_tests notebook_board_tests notebook_periodic_tests notebook_cell_component_tests,$(TEST_NAMES))
 $(CORE_TEST_DIR)/%_tests: tests/%_tests.cpp $(NOTEBOOK_CORE_LIBRARY)
 	@mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(SPUTNIK_DIR)/tools/isputnik/terminal_wait.cpp $(NOTEBOOK_CORE_LIBRARY) $(LDFLAGS) $(SPUTNIK_DYNAMIC_EXPORT_FLAGS) $(SPUTNIK_DYNAMIC_LOADER_LIBS) -o $@
@@ -395,7 +438,7 @@ endif
 CORE_TEST_BINS := $(addprefix $(CORE_TEST_DIR)/,$(CORE_TEST_NAMES))
 $(CORE_TEST_BINS): $(SPUTNIK_LIBRARY)
 $(addprefix $(BUILD_DIR)/,$(TEST_NAMES)): $(SPUTNIK_LIBRARY)
-test-core: $(CORE_TEST_BINS)
+test-core: $(CORE_TEST_BINS) test-notebook-saved-results
 	@set -e; $(foreach name,$(CORE_TEST_NAMES),"$(CORE_TEST_DIR)/$(name)";)
 clean:
 	rm -rf $(BUILD_DIR)

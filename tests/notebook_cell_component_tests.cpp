@@ -67,6 +67,12 @@ static void validation() {
   rejects([&] { serialize_project_document(document); }, "local semantics require v4");
   document = fixture();
   auto config = parse_project_cell_ui(ui());
+  config.post[2].extra["shadow"] = "true";
+  validate_project_cell_ui(config, 1);
+  check(parse_project_cell_ui(serialize_project_cell_ui(config)).post[2].extra.at("shadow") == "true",
+        "cell live chart shadow survives serialization");
+  auto bad_shadow = config; bad_shadow.post[2].extra["shadow"] = "\"true\"";
+  rejects([&] { validate_project_cell_ui(bad_shadow, 1); }, "cell live chart shadow requires Bool");
   for (const auto &kind : {"periodic_work", "progress", "run", "action", "execution_controls", "tabs"}) {
     auto bad = config; bad.post[0].kind = kind;
     rejects([&] { validate_project_cell_ui(bad, 1); }, "unsupported cell component accepted");

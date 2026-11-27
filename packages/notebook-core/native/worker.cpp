@@ -725,7 +725,7 @@ static std::string action_document(char **argv) {
   } else {
     const auto settings = project_periodic_work_settings(*component);
     module = settings.module_id;
-    source = "import " + module + "\n" + module + "." + settings.function + "()\n";
+    source = "import " + module + "\n" + module.substr(module.rfind('.') + 1) + "." + settings.function + "()\n";
   }
   if (std::none_of(document.modules.begin(), document.modules.end(), [&](const auto &m) { return m.id == module; }))
     throw ProtocolError("invocation module unavailable: " + module);

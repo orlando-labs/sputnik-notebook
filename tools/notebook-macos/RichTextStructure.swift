@@ -4,13 +4,17 @@ import AppKit
 /// mutate the live container or a last min-width probe narrows visible text.
 enum RichTextLayout {
     static func height(_ value: NSAttributedString, width: CGFloat) -> CGFloat {
+        min(640, max(120, contentHeight(value, width: width)))
+    }
+
+    static func contentHeight(_ value: NSAttributedString, width: CGFloat) -> CGFloat {
         let storage = NSTextStorage(attributedString: value)
         let manager = NSLayoutManager()
-        let container = NSTextContainer(size: NSSize(width: max(100, width - 26), height: CGFloat.greatestFiniteMagnitude))
+        let container = NSTextContainer(size: NSSize(width: max(1, width - 26), height: CGFloat.greatestFiniteMagnitude))
         storage.addLayoutManager(manager)
         manager.addTextContainer(container)
         manager.ensureLayout(for: container)
-        return min(640, max(120, manager.usedRect(for: container).height + 26))
+        return ceil(max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY) + 22)
     }
 }
 
@@ -24,7 +28,13 @@ final class RichTextScrollView: NSScrollView {
     }
 
     func textHeight(width: CGFloat) -> CGFloat {
-        guard let storage = (documentView as? NSTextView)?.textStorage else { return 120 }
+        min(640, max(120, contentHeight(width: width)))
+    }
+
+    /// Cache natural measurements so previews can fit their content while
+    /// editors retain their minimum height and scrolling limit.
+    func contentHeight(width: CGFloat) -> CGFloat {
+        guard let storage = (documentView as? NSTextView)?.textStorage else { return 22 }
         if measuredStorage !== storage {
             if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
             measuredStorage = storage
@@ -38,7 +48,7 @@ final class RichTextScrollView: NSScrollView {
             }
         }
         if let height = measuredHeights[width] { return height }
-        let height = RichTextLayout.height(storage, width: width)
+        let height = RichTextLayout.contentHeight(storage, width: width)
         // Keep SwiftUI's alternate width proposals bounded per text view.
         if measuredHeights.count == 8 { measuredHeights.removeAll(keepingCapacity: true) }
         measuredHeights[width] = height

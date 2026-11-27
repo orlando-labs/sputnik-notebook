@@ -9,6 +9,12 @@ channel. Both components support **Fit**, **Fill**, and **Auto height**:
 - Auto height derives the viewport height from its width and the current
   image's aspect ratio. Use a row without an explicit height.
 
+**Max image height** (`image_max_height`) optionally limits the displayed image
+to 1–4096 points (CSS pixels on the web) in every sizing mode. For example, set
+128 to keep a 32×32 image within 128×128. The limit preserves aspect ratio,
+including in Fill mode, and does not include captions or carousel controls.
+Leave it empty to retain the default sizing without an additional limit.
+
 An Image displays the first frame in its channel. A carousel displays one
 frame at a time with Previous/Next controls and a position counter. Each frame
 can have a caption; the series can have its own caption. The designer's optional

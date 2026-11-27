@@ -1,0 +1,17 @@
+{
+  "format": "sputnik-notebook",
+  "version": 4,
+  "title": "Portable bookmarks",
+  "active_sheet": "main",
+  "sheets": [{"id": "main", "title": "Main", "cells": [{"id": "9007199254740993", "kind": "code", "source": "head = 1\n# 😀 target\ntail = 2\n", "mode": "manual"}]}],
+  "modules": [{"id": "models.reader", "path": "modules/reader.spu"}],
+  "auto_imports": [],
+  "inputs": [],
+  "boards": [],
+  "dependencies": [],
+  "bookmarks": [
+    {"id": "bookmark_web_cell", "kind": "sheet", "ownerId": "main", "cellId": "9007199254740993", "line": 1, "text": "# 😀 target", "before": "head = 1", "after": "tail = 2"},
+    {"id": "3EACF6B2-C8DB-4C59-93BE-B068551207D3", "kind": "module", "ownerId": "models.reader", "line": 1, "text": "# module target", "before": "package models.reader", "after": ""}
+  ],
+  "opaque_metadata": {"large_integer": 9223372036854775807}
+}

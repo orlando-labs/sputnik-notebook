@@ -7,7 +7,7 @@ export interface TableSnapshot {
 }
 export interface Figure {
   id: string; mime: string; caption: string; width: number; height: number
-  data?: string; plot_scene?: string; table?: TableSnapshot | null
+  data?: string; plot_scene?: string; table?: TableSnapshot | null; shadow?: boolean
 }
 export interface ImageSeries { id: string; caption: string; images: Figure[] }
 export interface ProgressItem { id: string; current: number; total: number; description: string; done: boolean; elapsed_ms: string }

@@ -85,6 +85,27 @@ private enum NotebookLibraryTests {
             try check(restored.error != nil && restored.projects == beforeFailure, "scan failure leaves the library intact")
             restored.error = nil
             try await render(library: restored)
+            let betaProject = restored.projects.first { $0.path == beta.path }!
+            let remaining = restored.projects.filter { $0.id != betaProject.id }
+            restored.expandedProjects = [beta.path, alpha.path]
+            restored.remove(betaProject)
+            try check(restored.projects == remaining && restored.expandedProjects == [alpha.path],
+                      "removal preserves other entries and clears only the removed project's details")
+            try check(manager.fileExists(atPath: beta.path), "removing a library entry keeps its notebook on disk")
+            restored.refresh()
+            let afterRemoval = NotebookLibrary(defaults: defaults, recentProjects: [beta, missing, alpha])
+            try check(afterRemoval.projects == restored.projects && !afterRemoval.projects.contains { $0.path == beta.path },
+                      "removed entries stay removed after refresh and relaunch, even with AppKit recent URLs")
+            afterRemoval.remove(afterRemoval.projects.first { $0.path == missing.path }!)
+            try check(afterRemoval.projects.map(\.path) == [alpha.path], "missing entries can be removed")
+            afterRemoval.remove(afterRemoval.projects[0])
+            let empty = NotebookLibrary(defaults: defaults, recentProjects: [beta, missing, alpha])
+            try check(empty.projects.isEmpty, "removing the last entry persists an empty catalog without reimporting recent URLs")
+            empty.recordOpened(beta, at: newer)
+            try check(empty.projects.count == 1 && empty.projects[0].lastOpened == newer,
+                      "opening a removed notebook adds it back to the library")
+            empty.remove(empty.projects[0])
+            try check(empty.add([beta]) == 1, "folder scans can add a removed notebook again")
             print("notebook macOS library tests passed")
         } catch {
             fputs("notebook library failure: \(error)\n", stderr)
@@ -134,10 +155,30 @@ private enum NotebookLibraryTests {
         try await Task.sleep(nanoseconds: 150_000_000)
         try check(!library.expanded, "library disclosure collapses the list")
         try capture(view, name: "library-collapsed.png")
-        window.contentView = NSHostingView(rootView: NotebookWelcomeView(library: NotebookLibrary(defaults: nil),
-            newProject: {}, openProject: {}, openLibraryProject: { _ in }))
+        let removal = NotebookLibrary(defaults: nil,
+            recentProjects: [missing.url, library.projects.first { !$0.missing }!.url])
+        var opened = false
+        let removalView = NSHostingView(rootView: NotebookWelcomeView(library: removal,
+            newProject: {}, openProject: {}, openLibraryProject: { _ in opened = true }))
+        window.contentView = removalView
+        window.setContentSize(NSSize(width: 1000, height: 740))
         try await Task.sleep(nanoseconds: 150_000_000)
-        try capture(window.contentView!, name: "library-empty.png")
+        try capture(removalView, name: "library-removal.png")
+        for project in removal.projects {
+            if let button = buttons(removalView).first(where: {
+                $0.accessibilityIdentifier() == "library-remove:\(project.path)"
+            }) {
+                button.performClick(nil)
+            } else {
+                // Plain SwiftUI buttons have no NSButton backing. In this
+                // 1000 × 740 fixture each removal targets the first row.
+                try click(window: window, x: 818, yFromTop: 364)
+            }
+            try await Task.sleep(nanoseconds: 150_000_000)
+            try check(!removal.projects.contains { $0.id == project.id }, "row button removes existing and missing entries")
+        }
+        try check(!opened, "removing an entry does not open the notebook")
+        try capture(removalView, name: "library-empty.png")
     }
 
     @MainActor private static func click(window: NSWindow, x: CGFloat, yFromTop: CGFloat) throws {

@@ -4,7 +4,7 @@ import NotebookImages from './NotebookImages.vue'
 import NotebookPlot from './NotebookPlot.vue'
 import type { RichCell } from './rich'
 import NotebookAudio from './NotebookAudio.vue'
-defineProps<{ rich: RichCell; identity: string }>()
+withDefaults(defineProps<{ rich: RichCell; identity: string; shadow?: boolean }>(), { shadow: undefined })
 </script>
 
 <template>
@@ -13,8 +13,8 @@ defineProps<{ rich: RichCell; identity: string }>()
     <NotebookTable v-if="rich.table" :key="`${identity}:result`" :table="rich.table" />
     <template v-for="(figure, index) in rich.displays" :key="`${identity}:display:${figure.id || index}`">
       <NotebookTable v-if="figure.mime === 'application/vnd.sputnik.table+json' && figure.table" :table="figure.table" :caption="figure.caption" />
-      <NotebookPlot v-else-if="figure.plot_scene || figure.mime === 'application/vnd.sputnik.plot+json'" :figure="figure" />
-      <NotebookImages v-else-if="['image/png', 'image/jpeg'].includes(figure.mime)" :series="{ id: figure.id, caption: figure.caption, images: [figure] }" />
+      <NotebookPlot v-else-if="figure.plot_scene || figure.mime === 'application/vnd.sputnik.plot+json'" :figure="figure" :shadow="shadow" />
+      <NotebookImages v-else-if="['image/png', 'image/jpeg'].includes(figure.mime)" :series="{ id: figure.id, caption: figure.caption, images: [figure] }" :shadow="shadow" />
     </template>
     <NotebookImages v-for="series in rich.images" :key="`${identity}:images:${series.id}`" :series="series" />
     <NotebookAudio v-for="(asset, index) in rich.audio || []" :key="`${identity}:audio:${asset.id || index}`" :asset="asset" :stale="rich.audio_stale ?? rich.rich_stale" :controls="rich.audio_controls?.filter(control => control.channel && control.channel === asset.id || !control.channel && rich.audio?.length === 1 && !rich.audio_limited)" />

@@ -20,7 +20,7 @@ function save() {
 <template>
   <div class="authored-chart" data-testid="authored-chart">
     <div v-if="series.length > 1" class="chart-series-legend"><button v-for="item in series" :key="item.id" class="plain" :aria-label="`Toggle series ${item.title}`" :aria-pressed="!hidden.includes(item.id)" :style="{ '--series-color': item.stroke }" @click="toggle(item.id)"><span aria-hidden="true">{{ hidden.includes(item.id) ? '○' : '●' }}</span>{{ item.title }}</button></div>
-    <NotebookPlot v-if="figure" :figure="figure" live />
+    <NotebookPlot v-if="figure" :figure="figure" :shadow="component.shadow" live />
     <div v-else class="component-waiting"><h3>{{ component.title }}</h3><p>{{ hidden.length === series.length && hidden.length ? 'All series hidden' : 'Waiting for chart samples' }}</p></div>
     <div class="figure-footer"><span v-for="item in series" :key="item.id">{{ item.title }}: {{ item.chart.points.length }} retained / {{ item.chart.total_points }} total samples</span><button :disabled="!series.some(item => item.chart.points.length)" @click="save">Export samples CSV…</button></div>
     <p v-if="component.caption" class="image-caption">{{ component.caption }}</p>

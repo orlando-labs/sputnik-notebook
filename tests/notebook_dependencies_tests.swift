@@ -8,6 +8,195 @@ struct NotebookDependencyTests {
     static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         if !condition() { throw Failure(message: message) }
     }
+    static func testUpdateVersions() throws {
+        func catalog(_ versions: [String], yanked: String = "") -> NotebookPackageVersions {
+            .init(package_ref: "test/update", versions: versions.map {
+                .init(version: $0, yanked: $0 == yanked, shared_installed: nil)
+            })
+        }
+        let versions = catalog(["1.9.0", "4.0.0", "1.10.0", "3.0.0-rc.1"], yanked: "4.0.0")
+        try require(versions.update(after: "1.8.0") == "1.10.0", "update compares numeric versions and skips previews and withdrawn releases")
+        try require(versions.update(after: "1.10.0") == nil && versions.update(after: "2.0.0") == nil,
+            "equal and older stable releases cannot propose a downgrade")
+        try require(versions.update(after: "3.0.0-rc.0") == "3.0.0-rc.1", "preview installations can advance to newer previews")
+        try require(catalog(["1.0.0+build-2"]).update(after: "1.0.0+build-1") == nil,
+            "build metadata does not affect precedence or classify a release as a preview")
+        try require(catalog(["1.0.0"]).update(after: "1.0.0-rc.1") == "1.0.0", "stable release supersedes its preview")
+        try require(catalog(["1.0.0-rc.2", "1.0.0-rc.10"]).update(after: "1.0.0-rc.1") == "1.0.0-rc.10",
+            "preview identifiers use numeric precedence")
+        try require(catalog(["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-beta"]).update(after: "1.0.0-alpha") == "1.0.0-beta",
+            "preview identifiers follow semantic version ordering")
+        try require(catalog([]).update(after: "1.0.0") == nil && versions.update(after: "") == nil,
+            "empty catalogs and invalid installed versions have no update")
+    }
+    @MainActor static func testGrantRecovery(book: URL, build: URL, root: URL) async throws {
+        let nativeError = "Native dependencies require explicit trust before Run. Open Dependencies and grant native execution for this sheet (ffi.call and ffi.load)."
+        try require(notebookRequiredGrants(for: nativeError) == ["ffi.call=*", "ffi.load=*"], "native trust errors offer both required grants")
+        try require(notebookRequiredGrants(for: "CapabilityError: capability is not granted: fs.read=/data/my models\ncapability is not granted: net.connect=api.example.com:443\ncapability is not granted: fs.read=/data/my models") == ["fs.read=/data/my models", "net.connect=api.example.com:443"], "preserve exact paths and endpoints, deduplicating requests")
+        try require(notebookRequiredGrants(for: "native symbol 'model.run' requires --grant ffi.call=model.run (or --grant ffi)") == ["ffi.call=model.run"], "native symbol errors offer the specific symbol without wildcard escalation")
+        try require(notebookRequiredGrants(for: "CapabilityError: capability denied: fs.read") == ["fs.read=*"], "support capability denied diagnostics")
+        try require(notebookRequiredGrants(for: "CapabilityError: capability grant is missing for net.connect=api.example.com:443") == ["net.connect=api.example.com:443"], "support capability manifest resolution errors")
+        for message in ["Permission denied: /data", "Package module 'torch' is unavailable", "TypeError: missing grant", "capability is not granted: bogus", "capability is not granted: fs.read=", "capability is not granted: fs.read/invalid", "native symbol requires --grant ffi.call="] {
+            try require(notebookRequiredGrants(for: message).isEmpty, "unrelated and invalid errors cannot propose grants: " + message)
+        }
+        for scope in NotebookDependencyController.GrantScope.allCases {
+            let copy = root.appendingPathComponent("recovery-\(scope.rawValue).sputnikbook")
+            try FileManager.default.copyItem(at: book, to: copy)
+            // Grant recovery must work without a dependency helper or catalog.
+            let model = NotebookModel(workerExecutable: build.appendingPathComponent("sputnik-notebook-worker").path,
+                remoteExecutable: root.appendingPathComponent("unavailable-helper").path,
+                remoteStorage: root.appendingPathComponent("recovery-settings-\(scope.rawValue)"))
+            func action(_ name: String, tab: NotebookTab? = nil, text: String = "") async -> Bool {
+                await withCheckedContinuation { c in model.perform(name, tab: tab, text: text) { c.resume(returning: $0) } }
+            }
+            do {
+                let opened = await withCheckedContinuation { c in model.open(url: copy) { c.resume(returning: $0) } }
+                try require(opened, model.error ?? "open grant recovery fixture")
+                let main = model.snapshot!.tabs.first { $0.id == "sheet:main" }!
+                let other = model.snapshot!.tabs.first { $0.id == "sheet:other" }!
+                try await model.configureWorker(main, text: "time.now=*", settings: model.workerSettings(for: main))
+                model.editSource("from system import cmd\ncmd\"/usr/bin/printf recovered\".output\n", cell: other.cells[0], tab: other)
+                _ = await action("run_all", tab: other)
+                let failed = model.snapshot!.tabs.first { $0.id == other.id }!
+                let required = notebookRequiredGrants(for: failed.cells[0].error)
+                try require(required == ["process.spawn=/usr/bin/printf"], "real worker denial supplies the exact missing grant")
+                model.selectTab(main)
+                let controller = NotebookDependencyController(model: model)
+                controller.workerSheetID = other.id; controller.grantScope = scope
+                await controller.refreshWorkerGrants()
+                let approval = controller.grantApproval(required)!
+                if scope == .selectedSheet {
+                    var native = other; native.environment_error = nativeError
+                    try await captureGrantRecovery(AnyView(NotebookExecutionErrorsView(model: model, tab: native)), build: build, name: "grant-recovery-native-error", height: 160)
+                    try await captureGrantRecovery(AnyView(NotebookGrantRecoveryView(model: model, tab: other, grants: required, scope: scope)), build: build, name: "grant-recovery-review", height: 330)
+                    model.dependencyOperationActive = true
+                    await controller.addExecutionGrants(approval: approval)
+                    model.dependencyOperationActive = false
+                    let unchanged = try await model.workerSettings(for: other)
+                    try require(controller.error != nil && unchanged.grants.isEmpty, "overlapping dependency operations cannot mutate workers")
+                }
+                await controller.addExecutionGrants(approval: approval)
+                try require(controller.error == nil, controller.error ?? "apply error recovery grants")
+                let resolved = model.snapshot!.tabs.first { $0.id == other.id }!
+                try require(resolved.cells[0].error == failed.cells[0].error && !model.executionIssues(in: resolved).isEmpty &&
+                            model.grantUpdateRequiresRerun(for: resolved.cells[0].error, in: resolved),
+                    "successful grant application preserves the error and marks it as awaiting rerun")
+                let ownMain = try await model.workerSettings(for: main)
+                let ownOther = try await model.workerSettings(for: other)
+                let bookSettings = try await model.bookWorkerSettings()
+                try require(ownMain.grants.contains("time.now=*"), "recovery preserves existing permissions")
+                try require(ownOther.grants.contains(required[0]), "recovery targets the failing sheet even when another editor is active")
+                try require(ownMain.grants.contains(required[0]) == (scope != .selectedSheet), "only the requested scope receives the additional permission")
+                try require(bookSettings.grants == (scope == .entireBook ? required : []), "only entire-book scope saves persistent defaults")
+                _ = await action("run_all", tab: other)
+                try require(model.snapshot!.tabs.first { $0.id == other.id }!.cells[0].ok, "rerunning succeeds after recovery")
+                let created = await action("new_sheet", text: "future")
+                try require(created, model.error ?? "create future sheet")
+                let future = model.activeTab!
+                let futureSettings = try await model.workerSettings(for: future)
+                try require(futureSettings.grants == (scope == .entireBook ? required : []), "future sheets inherit only the persistent book choice")
+                _ = await action("save_all")
+                let reopened = await withCheckedContinuation { c in model.open(url: copy) { c.resume(returning: $0) } }
+                try require(reopened, model.error ?? "reopen recovery fixture")
+                let reopenedFuture = try await model.workerSettings(for: model.snapshot!.tabs.first { $0.id == future.id }!)
+                try require(reopenedFuture.grants == futureSettings.grants, "scope survives reopening without changing future-sheet inheritance")
+                await withCheckedContinuation { c in model.shutdown { c.resume() } }
+            } catch {
+                await withCheckedContinuation { c in model.shutdown { c.resume() } }
+                throw error
+            }
+        }
+        try await testEditedGrantRecovery(book: book, build: build, root: root)
+    }
+    @MainActor static func testEditedGrantRecovery(book: URL, build: URL, root: URL) async throws {
+        let copy = root.appendingPathComponent("edited-grants.sputnikbook")
+        try FileManager.default.copyItem(at: book, to: copy)
+        let resources = copy.appendingPathComponent("resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: resources.appendingPathComponent("input.bin"))
+        let module = "package helpers\nexport write_probe, metadata_probe\ndef write_probe(): fs.write_text(\"resources/result.json\", \"done\")\ndef metadata_probe(): fs.exists?(\"resources/input.bin\")\n"
+        try Data(module.utf8).write(to: copy.appendingPathComponent("helpers.s"))
+        let project = copy.appendingPathComponent("project.json")
+        var document = try JSONSerialization.jsonObject(with: Data(contentsOf: project)) as! [String: Any]
+        var sheets = document["sheets"] as! [[String: Any]]
+        sheets[0]["cells"] = [
+            ["id": "1", "kind": "code", "mode": "manual", "source": "from helpers import write_probe\nwrite_probe()\n"],
+            ["id": "3", "kind": "code", "mode": "manual", "source": "from helpers import metadata_probe\nmetadata_probe()\n"],
+            ["id": "4", "kind": "code", "mode": "manual", "source": "raise ValueError(\"keep this failure\")\n"]
+        ]
+        document["sheets"] = sheets
+        try JSONSerialization.data(withJSONObject: document).write(to: project)
+        let model = NotebookModel(workerExecutable: build.appendingPathComponent("sputnik-notebook-worker").path,
+            remoteExecutable: root.appendingPathComponent("no-dependency-helper").path,
+            remoteStorage: root.appendingPathComponent("edited-grants-settings"))
+        func action(_ name: String, tab: NotebookTab) async -> Bool {
+            await withCheckedContinuation { c in model.perform(name, tab: tab) { c.resume(returning: $0) } }
+        }
+        func messages() -> String { model.executionIssues(in: model.snapshot!.tabs.first { $0.id == "sheet:main" }!).map(\.message).joined(separator: "\n") }
+        do {
+            let opened = await withCheckedContinuation { c in model.open(url: copy) { c.resume(returning: $0) } }
+            try require(opened, model.error ?? "open edited grants fixture")
+            let main = model.activeTab!
+            _ = await action("run_all", tab: main)
+            try require(messages().contains("fs.write=resources/result.json") && messages().contains("fs.metadata=resources/input.bin") && messages().contains("keep this failure"), "real module errors expose both scoped permissions and an unrelated failure: " + messages())
+            let writeMessage = model.executionIssues(in: model.activeTab!).first { $0.message.contains("fs.write=") }!.message
+            let metadataMessage = model.executionIssues(in: model.activeTab!).first { $0.message.contains("fs.metadata=") }!.message
+            let originalMessages = messages()
+            let controller = NotebookDependencyController(model: model)
+            controller.workerSheetID = main.id
+            await controller.refreshWorkerGrants()
+            var write = NotebookGrantEdit("fs.write=resources/result.json")
+            for target in ["", "resources/other.json", "*\nfs.read=*"] {
+                write.target = target
+                var rejected = false
+                do { _ = try NotebookGrantEdit.validated([write]) } catch { rejected = true }
+                try require(rejected, "invalid or unrelated target edits cannot be applied: " + target)
+            }
+            write.target = "*"
+            let wildcard = try NotebookGrantEdit.validated([write])
+            try require(wildcard == ["fs.write=*"], "a general grant retains its original capability")
+            try await captureGrantRecovery(AnyView(NotebookGrantRecoveryView(model: model, tab: main, grants: [write.requested], scope: .selectedSheet)), build: build, name: "grant-recovery-editable-targets", height: 410)
+            await controller.addExecutionGrants(approval: controller.grantApproval(wildcard)!)
+            try require(controller.error == nil, controller.error ?? "apply wildcard grant")
+            let settings = try await model.workerSettings(for: main)
+            try require(settings.grants == wildcard && !FileManager.default.fileExists(atPath: resources.appendingPathComponent("result.json").path), "store the wildcard without replaying the denied write")
+            try require(messages() == originalMessages && model.grantUpdateRequiresRerun(for: writeMessage, in: main) && !model.grantUpdateRequiresRerun(for: metadataMessage, in: main), "preserve all errors and mark only the granted one as awaiting rerun")
+            _ = await action("select", tab: main)
+            try require(messages() == originalMessages && model.grantUpdateRequiresRerun(for: writeMessage, in: main), "later snapshots keep both the error and its applied-grant status")
+            let helper = model.snapshot!.tabs.first { $0.kind == "module" }!
+            try require(model.sourceDiagnostics(for: helper.cells[0], in: helper).contains { $0.message.contains("fs.write=") }, "keep the module source highlight until rerun")
+            var metadata = NotebookGrantEdit("fs.metadata=resources/input.bin")
+            metadata.target = "resources"
+            controller.grantScope = .entireBook
+            await controller.refreshWorkerGrants()
+            await controller.addExecutionGrants(approval: controller.grantApproval(try NotebookGrantEdit.validated([metadata]))!)
+            try require(controller.error == nil && messages() == originalMessages && model.grantUpdateRequiresRerun(for: metadataMessage, in: main) && model.grantUpdateRequiresRerun(for: writeMessage, in: main) && !model.grantUpdateRequiresRerun(for: "ValueError: keep this failure", in: main), controller.error ?? "book grants combine with sheet grants and update the status without hiding any failures")
+            try await captureGrantRecovery(AnyView(NotebookExecutionErrorsView(model: model, tab: model.activeTab!)), build: build, name: "grant-recovery-awaiting-rerun", height: 300)
+            _ = await action("run_all", tab: main)
+            let executed = model.snapshot!.tabs.first { $0.id == main.id }!
+            try require(executed.cells[0].ok && executed.cells[1].ok && !executed.cells[2].ok && !messages().contains("CapabilityError"), "successful rerun removes the old grant errors and preserves the unrelated failure")
+            let latest = try await model.workerSettings(for: main)
+            try await model.configureWorker(main, text: "fs.metadata=resources", settings: latest)
+            _ = await action("run_all", tab: main)
+            try require(messages().contains("fs.write=resources/result.json") && !model.grantUpdateRequiresRerun(for: writeMessage, in: main), "a new denial after revocation is active again")
+            await withCheckedContinuation { c in model.shutdown { c.resume() } }
+        } catch {
+            await withCheckedContinuation { c in model.shutdown { c.resume() } }
+            throw error
+        }
+    }
+    @MainActor static func captureGrantRecovery(_ content: AnyView, build: URL, name: String, height: CGFloat) async throws {
+        let view = NSHostingView(rootView: content.background(NotebookPalette.canvas))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = view
+        defer { window.close() }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        view.layoutSubtreeIfNeeded()
+        if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: build.appendingPathComponent(name + ".png"))
+        }
+    }
     @MainActor static func capture(_ model: NotebookModel, _ controller: NotebookDependencyController, _ build: URL, ecosystem: String = "Sputnik", name: String) async throws {
         let view = NSHostingView(rootView: NotebookDependenciesView(model: model, initialEcosystem: ecosystem, controller: controller))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 690), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -134,6 +323,165 @@ struct NotebookDependencyTests {
             throw error
         }
     }
+    @MainActor static func testPermissionHandoff(book: URL, build: URL, root: URL) async throws {
+        let source = root.appendingPathComponent("handoff-source.sputnikbook")
+        let destination = root.appendingPathComponent("handoff-receiver.sputnikbook")
+        try FileManager.default.copyItem(at: book, to: source)
+        let sender = NotebookModel(workerExecutable: build.appendingPathComponent("sputnik-notebook-worker").path,
+            remoteExecutable: build.appendingPathComponent("sputnik-notebook-remote").path, remoteStorage: root.appendingPathComponent("sender-settings"))
+        let receiver = NotebookModel(workerExecutable: build.appendingPathComponent("sputnik-notebook-worker").path,
+            remoteExecutable: build.appendingPathComponent("sputnik-notebook-remote").path, remoteStorage: root.appendingPathComponent("receiver-settings"))
+        do {
+            let opened = await withCheckedContinuation { c in sender.open(url: source) { c.resume(returning: $0) } }
+            try require(opened, sender.error ?? "open handoff sender")
+            let main = sender.snapshot!.tabs.first { $0.id == "sheet:main" }!
+            let other = sender.snapshot!.tabs.first { $0.id == "sheet:other" }!
+            try await sender.configureBookWorkerGrants(["time.now=*"], settings: sender.bookWorkerSettings())
+            try await sender.configureWorker(main, text: "process.spawn=/usr/bin/printf", settings: sender.workerSettings(for: main))
+            try await sender.configureWorker(other, text: "fs.read=/old-machine/models", settings: sender.workerSettings(for: other))
+            let requests = try NotebookPermissionRequests.read(from: source)
+            try require(requests.workers["@book"] == ["time.now=*"] && requests.workers[main.id] == ["process.spawn=/usr/bin/printf"],
+                "handoff stores book and sheet requests separately in the book")
+            try require(requests.workers.keys.allSatisfy { !$0.hasPrefix("@environment:") }, "handoff excludes environment paths")
+            var incomplete = NotebookPermissionRequests()
+            incomplete.workers[main.id] = ["process.spawn=/outdated/path"]
+            try incomplete.write(to: source)
+            let reopened = await withCheckedContinuation { c in sender.open(url: source) { c.resume(returning: $0) } }
+            try require(reopened, sender.error ?? "reopen legacy local grants")
+            let migrated = try NotebookPermissionRequests.read(from: source)
+            try require(migrated.workers == requests.workers, "opening automatically reconciles existing grants even when the book already contains an incomplete record")
+            try await sender.configureWorker(other, text: "", settings: sender.workerSettings(for: other))
+            let revoked = try NotebookPermissionRequests.read(from: source)
+            try require(revoked.workers[other.id] == [], "revocation is immediately saved in the book")
+            try await sender.configureWorker(other, text: "fs.read=/old-machine/models", settings: sender.workerSettings(for: other))
+            try FileManager.default.copyItem(at: source, to: destination)
+            let copied = try NotebookPermissionRequests.read(from: destination)
+            try require(copied.workers == requests.workers,
+                "copying an open book carries its latest grants without preparing handoff, saving or closing")
+            await withCheckedContinuation { c in sender.shutdown { c.resume() } }
+            let received = await withCheckedContinuation { c in receiver.open(url: destination) { c.resume(returning: $0) } }
+            try require(received, receiver.error ?? "open received book")
+            let receivedMain = receiver.snapshot!.tabs.first { $0.id == main.id }!
+            let receivedOther = receiver.snapshot!.tabs.first { $0.id == other.id }!
+            let before = try await receiver.workerSettings(for: receivedMain)
+            try require(before.grants.isEmpty, "opening a transferred book never grants its requested permissions")
+            for _ in 0..<100 where !receiver.showPermissionReview { try await Task.sleep(nanoseconds: 20_000_000) }
+            try require(receiver.showPermissionReview, "a new host automatically offers permission review")
+            let review = NotebookPermissionReviewController(model: receiver)
+            await review.load()
+            try require(review.error == nil && review.choices.count == 3, review.error ?? "collect all missing grants in one review")
+            review.selected = []
+            await review.apply()
+            let none = try await receiver.workerSettings(for: receivedMain)
+            try require(none.grants.isEmpty, "None leaves workers without new grants")
+            review.selected = Set(review.choices.filter { $0.worker == main.id }.map(\.id))
+            await review.apply()
+            try require(review.error == nil, review.error ?? "apply one selected sheet's grants")
+            let one = try await receiver.workerSettings(for: receivedMain)
+            let untouched = try await receiver.workerSettings(for: receivedOther)
+            try require(one.grants == ["process.spawn=/usr/bin/printf"] && untouched.grants.isEmpty,
+                "partial selection preserves sheet boundaries and does not grant book defaults")
+            await review.load()
+            let index = review.choices.firstIndex { $0.worker == other.id }!
+            review.choices[index].grant = "fs.read=/new-machine/models"
+            review.selected = Set(review.choices.map(\.id))
+            await review.apply()
+            try require(review.error == nil, review.error ?? "apply remaining permissions together")
+            let updated = try await receiver.workerSettings(for: receivedOther)
+            try require(Set(updated.grants) == ["time.now=*", "fs.read=/new-machine/models"], "handoff can remap machine-specific targets")
+            let previous = try await receiver.workerSettings(for: receivedMain)
+            try require(Set(previous.grants) == ["time.now=*", "process.spawn=/usr/bin/printf"], "book grants preserve individual sheet grants")
+            receiver.editSource("from system import cmd\ncmd\"/usr/bin/printf handoff-granted\".output\n", cell: receivedMain.cells[0], tab: receivedMain)
+            let ran = await withCheckedContinuation { c in receiver.perform("run_all", tab: receivedMain) { c.resume(returning: $0) } }
+            try require(ran && receiver.snapshot!.tabs.first { $0.id == main.id }!.cells[0].result.contains("handoff-granted"),
+                "reviewed permissions reach the actual worker")
+            // Inventory reads declarations, including native trust, without loading code.
+            let package = destination.appendingPathComponent("packages/permission-probe/1.0.0/source")
+            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+            try Data("sputnik.package.index.v2\npermission-probe\n1.0.0\nsha256:fixture\nsource\npermission_probe\n".utf8).write(to: package.appendingPathComponent("modules.index"))
+            let manifest: [String: Any] = ["capabilities": [["name": "net.connect", "target": "api.example.com:443", "flags": 0]], "native_extensions": [["name": "fixture"]]]
+            try JSONSerialization.data(withJSONObject: manifest).write(to: package.appendingPathComponent("manifest.json"))
+            let dependencies = NotebookDependencyController(model: receiver)
+            await dependencies.load()
+            try require(dependencies.error == nil, dependencies.error ?? "read installed permission declarations")
+            try require(Set(dependencies.inventory.requiredGrants) == ["net.connect=api.example.com:443", "ffi.call=*", "ffi.load=*"],
+                "new sheet grant choices include scoped capabilities and native grants from installed packages")
+            await review.load()
+            try require(review.choices.count == 6 && Set(review.choices.map(\.worker)) == [main.id, other.id],
+                "dependency recovery offers package grants for every sheet together")
+            // Invalid target edits must be rejected before any sheet changes.
+            review.choices[review.choices.count - 1].grant = "unknown.permission=*"
+            await review.apply()
+            try require(review.error != nil, "reject invalid edited permissions")
+            let unchanged = try await receiver.workerSettings(for: receivedMain)
+            try require(!unchanged.grants.contains("ffi.call=*"), "validate the whole selection before applying any grants")
+            for (id, grants) in [("all_packages", dependencies.inventory.requiredGrants), ("no_packages", []), ("some_packages", ["net.connect=api.example.com:443"])] {
+                try await receiver.createSheet(name: id, id: id, grants: grants)
+                let tab = receiver.snapshot!.tabs.first { $0.id == "sheet:" + id }!
+                let settings = try await receiver.workerSettings(for: tab)
+                try require(Set(settings.own_grants ?? []) == Set(grants) && settings.inherited_grants == ["time.now=*"],
+                    "new sheet applies exactly the selected grants while retaining book inheritance: " + id)
+                try await receiver.createSheet(name: id, id: id, grants: grants)
+                try require(receiver.snapshot!.tabs.filter { $0.id == tab.id }.count == 1, "retrying creation cannot duplicate a sheet")
+            }
+            await review.load()
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let view = NSHostingView(rootView: NotebookPermissionReviewView(model: receiver, controller: review)); window.contentView = view
+            try await Task.sleep(nanoseconds: 600_000_000); view.layoutSubtreeIfNeeded()
+            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(to: build.appendingPathComponent("permission-handoff-review.png"))
+            }
+            window.close()
+            await withCheckedContinuation { c in receiver.shutdown { c.resume() } }
+        } catch {
+            await withCheckedContinuation { c in sender.shutdown { c.resume() } }
+            await withCheckedContinuation { c in receiver.shutdown { c.resume() } }
+            throw error
+        }
+    }
+    @MainActor static func testRemoteAutomaticPermissionStorage(_ model: NotebookModel) async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let endpoint = environment["SPUTNIK_TEST_PERMISSION_URL"], let token = environment["SPUTNIK_TEST_PERMISSION_TOKEN"] else { return }
+        let root = URL(fileURLWithPath: model.snapshot!.path)
+        func ready() async throws {
+            for _ in 0..<1000 {
+                if let error = model.error { throw NotebookFailure(message: error) }
+                if model.remote.connected && !model.remote.busy { return }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            throw NotebookFailure(message: "Remote permission test did not become ready.")
+        }
+        var server = NotebookServer(); server.name = "Permission storage"; server.ssh = false; server.url = endpoint
+        try model.remote.addServer(server, token: String(contentsOfFile: token).trimmingCharacters(in: .whitespacesAndNewlines))
+        model.remote.choose(server.id)
+        try await ready()
+        let bookSettings = try await model.remote.bookWorkerSettings()
+        try await model.remote.configureBookWorkerGrants(["time.now=*"], settings: bookSettings)
+        let book = try NotebookPermissionRequests.read(from: root)
+        try require(book.workers["@book"] == ["time.now=*"], "direct remote grant changes are saved immediately without a handoff action")
+        try await ready()
+        let settings = try await model.remote.workerSettings(sheet: "main")
+        try await model.remote.configureWorker(sheet: "main", grants: ["process.spawn=/usr/bin/printf"], environmentDirectory: "", settings: settings)
+        let worker = try NotebookPermissionRequests.read(from: root)
+        try require(worker.workers["sheet:main"] == ["process.spawn=/usr/bin/printf"], "remote persistence retains sheet scope separately from book grants")
+        try await ready()
+        model.remote.sync()
+        try await ready()
+        model.remote.detach()
+        try FileManager.default.removeItem(at: root.appendingPathComponent(NotebookPermissionRequests.filename))
+        model.remote.reconnect()
+        try await ready()
+        let captured = try NotebookPermissionRequests.read(from: root)
+        try require(captured.workers["@book"] == ["time.now=*"] && captured.workers["sheet:main"] == ["process.spawn=/usr/bin/printf"],
+            "reconnecting automatically captures grants created before portable storage existed")
+        let current = try await model.remote.workerSettings(sheet: "main")
+        try await model.remote.configureWorker(sheet: "main", grants: [], environmentDirectory: "", settings: current)
+        let revoked = try NotebookPermissionRequests.read(from: root)
+        try require(revoked.workers["sheet:main"] == [] && revoked.workers["@book"] == ["time.now=*"], "remote revocation is saved automatically without altering book scope")
+        print("PASS automatic remote permission storage, reconnection and revocation")
+    }
     @MainActor static func testCatalog(_ controller: NotebookDependencyController, model: NotebookModel, build: URL) async throws {
         controller.packageName = "editor-probe"
         await controller.findPackageVersions()
@@ -223,9 +571,61 @@ struct NotebookDependencyTests {
         try require(controller.reusesSharedPackage, "catalog offers the already installed shared build")
         await controller.installRegistryPackage()
         try require(controller.error == nil, controller.error ?? "reuse the shared registry build")
-        await controller.removePackage(controller.inventory.packages.first!)
+        let installed = controller.inventory.packages.first!
+        let references = try Data(contentsOf: book.appendingPathComponent("packages/dependencies.index"))
+        controller.packageName = "unrelated draft"
+        await controller.checkPackageUpdate(installed)
+        try require(controller.packageUpdates[installed.id] == .available("1.1.0"), "row check finds a newer stable release")
+        try require(controller.packageName == "unrelated draft" && controller.packageBuilds == nil &&
+                    controller.inventory.packages.count == 1 && !model.dependencyOperationActive && !controller.catalogBusy,
+            "update discovery preserves the install form and never takes worker ownership or installs")
+        let checkedReferences = try Data(contentsOf: book.appendingPathComponent("packages/dependencies.index"))
+        try require(checkedReferences == references,
+            "checking for updates does not change package references")
+        try await capture(model, controller, build, name: "dependency-editor-update-available")
+        await controller.findPackageVersions(for: installed, selecting: "3.0.0")
+        try require(controller.catalogError != nil && controller.packageVersion.isEmpty && controller.packageBuilds == nil &&
+                    controller.packageUpdates[installed.id] == nil && !controller.canInstallRegistryPackage,
+            "a withdrawn update cannot fall back to a different release or retain an installable selection")
+        await controller.checkPackageUpdate(installed)
+        controller.packageScope = "local"
+        await controller.preparePackageUpdate(installed)
+        try require(controller.catalogError == nil && controller.packageName == installed.name && controller.packageVersion == "1.1.0" &&
+                    controller.packageScope == "shared" && controller.registryVariant == "source",
+            "update opens the newer release in the installer and preserves the installed package's storage scope")
+        controller.registryInstallValues["fixture-directory"] = build.path
+        await controller.installRegistryPackage()
+        try require(controller.error == nil && controller.inventory.packages.contains(where: { $0.version == "1.1.0" && !$0.isMissing }),
+            controller.error ?? "install the version offered by the row update action")
+        let updatedReferences = try String(contentsOf: book.appendingPathComponent("packages/dependencies.index"), encoding: .utf8)
+        try require(updatedReferences == "test/editor-probe\t1.1.0\n", "the book records the installed update as its required version")
+        let latest = controller.inventory.packages.first { $0.version == "1.1.0" }!
+        await controller.checkPackageUpdate(latest)
+        try require(controller.packageUpdates[latest.id] == .current, "latest installed version is up to date despite a preview and a withdrawn release")
+        try await capture(model, controller, build, name: "dependency-editor-up-to-date")
+        for package in controller.inventory.packages { await controller.removePackage(package) }
         try require(controller.error == nil && controller.inventory.packages.isEmpty,
             controller.error ?? "remove registry installation; remaining packages: \(controller.inventory.packages.map(\.id))")
+        try require(controller.packageUpdates.isEmpty, "removing packages invalidates their update results")
+        let unavailable = try JSONDecoder().decode(NotebookInstalledPackage.self,
+            from: Data(#"{"name":"unavailable","version":"1.0.0"}"#.utf8))
+        controller.inventory.packages = [unavailable]
+        await controller.checkPackageUpdate(unavailable)
+        guard case .failed(let updateError) = controller.packageUpdates[unavailable.id] else {
+            throw Failure(message: "registry outages must appear in the package row")
+        }
+        try require(updateError.contains("HTTP 503 UNAVAILABLE") && !controller.catalogBusy, "failed row checks expose the service error and allow retry")
+        await controller.checkPackageUpdate(unavailable)
+        try require(controller.packageUpdates[unavailable.id] == .failed(updateError), "failed row check can be retried")
+        let slow = try JSONDecoder().decode(NotebookInstalledPackage.self,
+            from: Data(#"{"name":"slow","version":"1.0.0"}"#.utf8))
+        controller.inventory.packages = [slow]
+        let checking = Task { await controller.checkPackageUpdate(slow) }
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try require(controller.packageUpdates[slow.id] == .checking && controller.catalogBusy, "row exposes its in-progress check")
+        controller.inventory.packages = []
+        await checking.value
+        try require(controller.packageUpdates.isEmpty && !controller.catalogBusy, "a removed package cannot receive a stale update result")
         controller.chooseLocalPackage("")
         controller.packageName = "missing"
         try require(controller.packageCatalog == nil && controller.packageBuilds == nil && !controller.canInstallRegistryPackage, "changing name invalidates catalog")
@@ -256,6 +656,7 @@ struct NotebookDependencyTests {
         let model = NotebookModel(workerExecutable: build.appendingPathComponent("sputnik-notebook-worker").path,
             remoteExecutable: build.appendingPathComponent("notebook-macos/sputnik-notebook-remote").path, remoteStorage: root.appendingPathComponent("settings"))
         do {
+            try testUpdateVersions()
             try require(NotebookDependencyProgress(log: "\n", fallback: "Starting…").detail == "Starting…", "blank log has a visible starting state")
             let progress = NotebookDependencyProgress(log: "old output\nDownloading test/pkg@1.0.0   42% (16 MiB)\n", fallback: "")
             try require(progress.fraction == 0.42, "parse the current download percentage")
@@ -288,8 +689,24 @@ struct NotebookDependencyTests {
             try FileManager.default.removeItem(at: book.appendingPathComponent("requirements.txt"))
             let opened = await withCheckedContinuation { c in model.open(url: book) { c.resume(returning: $0) } }
             try require(opened, model.error ?? "open fixture")
+            if ProcessInfo.processInfo.environment["SPUTNIK_TEST_GRANT_RECOVERY"] == "1" {
+                try await testGrantRecovery(book: book, build: build, root: root)
+                await withCheckedContinuation { c in model.shutdown { c.resume() } }
+                try FileManager.default.removeItem(at: root)
+                print("notebook grant recovery tests passed")
+                return
+            }
+            try await testGrantRecovery(book: book, build: build, root: root)
             try await testWorkerSheetSelection(model)
             try await testGrantScopes(book: book, build: build, root: root)
+            try await testPermissionHandoff(book: book, build: build, root: root)
+            if ProcessInfo.processInfo.environment["SPUTNIK_TEST_PERMISSION_HANDOFF"] == "1" {
+                try await testRemoteAutomaticPermissionStorage(model)
+                await withCheckedContinuation { c in model.shutdown { c.resume() } }
+                try FileManager.default.removeItem(at: root)
+                print("notebook permission handoff tests passed")
+                return
+            }
             let controller = NotebookDependencyController(model: model)
             try require(controller.packageScope == "shared", "shared package storage is the default")
             await controller.load()

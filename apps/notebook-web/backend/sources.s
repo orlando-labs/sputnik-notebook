@@ -4,6 +4,7 @@ from notebook.core.common import decode
 from notebook.core.package_index import package_requirements_index
 from notebook.core.host import book_text, book_pack, book_base64?
 from models import InvalidInput, NotFound, WebError
+from permissions import permission_requests
 
 export Sources, member_path, revision_id, command_id, apply_changes, file_bytes, check_guest_base64
 
@@ -44,6 +45,7 @@ def apply_changes(original, changes, guest: false):
     files[path] = data
   changes.each |path, change|:
     member_path(path)
+    raise InvalidInput("Notebook permission requests are maintained automatically.") if path == "permissions.json"
     if change == null:
       raise NotFound() unless files[?path]
       files.delete!(path)
@@ -82,7 +84,8 @@ class Sources:
   def index(current, id, revision):
     source = snapshot(current, id, revision)
     document = decode(source[:document])
-    entries = source[:files].keys.sorted.map |path|:
+    paths = source[:files].keys.filter: $it != "permissions.json"
+    entries = paths.sorted.map |path|:
       bytes = Base64.decode(source[:files][path])
       linked = (document[?:modules] or []).find: $it[:path] == path
       kind = if linked then "module" else if ["requirements.txt", "requirements.lock", "Gemfile", "Gemfile.lock"].include?(path) then "dependency" else "resource"
@@ -90,6 +93,7 @@ class Sources:
     {revision: revision, entries: entries}
 
   def read(current, id, revision, path):
+    raise NotFound() if path == "permissions.json"
     source = snapshot(current, id, revision)
     data = source[:files][?member_path(path)]
     raise NotFound() unless data
@@ -105,6 +109,7 @@ class Sources:
       truncated: full == null and preview != null and bytes.count > 65536}
 
   def download(current, id, revision, path):
+    raise NotFound() if path == "permissions.json"
     source = snapshot(current, id, revision)
     data = source[:files][?member_path(path)]
     raise NotFound() unless data
@@ -121,28 +126,78 @@ class Sources:
     request[:exports] = params[:exports] if params[?:exports] != null
     @notebooks.call("cell.exports", request)
 
+  def search(current, id, params):
+    project = @catalog.require_project(current, id)
+    raise InvalidInput("Search request too large.") if params[:request].bytes.count > 16777216 or params[:document].bytes.count > 16777216
+    request = decode(params[:request])
+    document = decode(params[:document])
+    raise InvalidInput("Invalid search fields.") unless Map === request and Array === request[?:fields] and request[:fields].count <= 65536
+    raise InvalidInput("Search queries are limited to 8 KiB.") unless Str === request[?:query] and request[:query].bytes.count <= 8192
+    raise InvalidInput("Invalid notebook search document.") unless Map === document and document[?:format] == "sputnik-notebook" and Array === (document[?:modules] or [])
+    source = snapshot(current, id, params[:revision])
+    files = apply_changes(source[:files], params[?:changes] or {}, guest: @catalog.guest?(current))
+    fields = request[:fields]
+    request[:fields] = fields.map |field|:
+      raise InvalidInput("Invalid search field.") unless Map === field and Str === field[?:key] and Str === field[?:text] and Map === field[?:origin]
+      field
+    missing = []
+    if request[?:includeModules] != false:
+      modules = document[?:modules] or []
+      raise InvalidInput("Too many search modules.") if modules.count > 2048
+      modules.each |module|:
+        raise InvalidInput("Invalid search module.") unless Map === module and Str === module[?:id] and Str === module[?:path]
+        next if request[?:moduleId] != null and request[:moduleId] != module[:id]
+        path = member_path(module[:path])
+        raise InvalidInput("Search modules must be source files.") unless path.ends_with?(".s") or path.ends_with?(".spu") or path.ends_with?(".sputnik")
+        data = files[?path]
+        text = if data then book_text(Base64.decode(data)) else null
+        if text == null:
+          missing.push!(path)
+        else:
+          fields.push!({key: "module:" + module[:id], text: text, representation: "source", contentVersion: Digest.sha256(text.bytes).hex,
+            origin: {documentId: id, kind: "module", ownerId: module[:id], title: module[:id], modulePath: path, panelPath: [], field: "code"}})
+    request[:fields] = fields
+    response = @notebooks.call("document.search", {project_id: project[:core_project_id], request: request})
+    keys = response[:matches].map: $it[:fieldKey]
+    response[:fields] = fields.filter |field|: keys.include?(field[:key])
+    response[:missingSources] = missing
+    unless missing.empty?:
+      response[:complete] = false
+      response[:limitReasons].push!("unavailable-sources")
+    response
+
+  def cancel_search(current, id, request_id):
+    project = @catalog.require_project(current, id)
+    @notebooks.call("document.search.cancel", {project_id: project[:core_project_id], request_id: command_id(request_id)})
+
   def archive(current, id, revision):
     source = snapshot(current, id, revision)
-    entries = archive_entries(current, source[:project_id], source[:document], source[:files])
+    project = @catalog.require_project(current, id)
+    entries = archive_entries(current, source[:project_id], source[:document], source[:files], owner: @catalog.role(current, project) == "owner")
     try: book_pack(entries)
     rescue Exception: raise InvalidInput("This notebook bundle cannot be exported within the supported limits.")
 
   def draft_archive(current, id, base, document, changes):
     source = snapshot(current, id, base)
     files = apply_changes(source[:files], changes, guest: @catalog.guest?(current))
-    entries = archive_entries(current, source[:project_id], document, files)
+    project = @catalog.require_project(current, id)
+    entries = archive_entries(current, source[:project_id], document, files, owner: @catalog.role(current, project) == "owner")
     try: book_pack(entries)
     rescue Exception: raise InvalidInput("This draft cannot be exported within the supported bundle limits.")
 
-  def archive_entries(current, project, document, files):
+  def archive_entries(current, project, document, files, owner: false):
     unless @catalog.guest?(current):
       status = @notebooks.call("dependency.status", {project_id: project})
+      if owner:
+        requests = permission_requests(files, status[?:permission_requests] or {}, decode(document))
+        files["permissions.json"] = Base64.encode(Json.generate(requests).bytes) unless requests[:workers].empty?
       installed = status[:packages].filter: not $it[?:missing]
       unless installed.empty?:
         path = "packages/dependencies.index"
         previous = if files[?path] then book_text(Base64.decode(files[path])) else null
         requirements = package_requirements_index(installed, existing: previous or "")
         files[path] = Base64.encode(requirements.bytes) if requirements != ""
+    files.delete!("permissions.json") unless owner
     entries = [["project.json", document.bytes]]
     files.each |path, data|: entries.push!([path, Base64.decode(data)])
     entries

@@ -76,11 +76,19 @@ int main(int argc, char **argv) {
         "add_image(\"gallery\", image([255, 0], width: 2, height: 1, format: :gray, caption: \"Second\"))\n42\n";
     doc.sheets[0].cells[0].source = source;
     ProjectBoard board; board.id = "images"; board.title = "Images"; board.sheet = doc.sheets[0].id;
-    board.components = {{"cover", "image", "Cover", {}, 0, {}, {{"image_mode", "\"fill\""}}},
-                        {"gallery", "image_carousel", "Gallery", {}, 0, {}, {{"image_id", "\"gallery\""}, {"image_mode", "\"auto-height\""}, {"caption", "\"Default\""}}}};
+    board.components = {{"cover", "image", "Cover", {}, 0, {}, {{"image_mode", "\"fill\""}, {"image_max_height", "32"}}},
+                        {"gallery", "image_carousel", "Gallery", {}, 0, {}, {{"image_id", "\"gallery\""}, {"image_mode", "\"auto-height\""}, {"image_max_height", "128.5"}, {"caption", "\"Default\""}}}};
     doc.boards.push_back(board);
     const auto parsed = parse_project_document(serialize_project_document(doc));
     check(parsed.boards[0].components[1].extra.at("image_mode") == "\"auto-height\"", "board image properties round trip");
+    check(parsed.boards[0].components[0].extra.at("image_max_height") == "32" &&
+          parsed.boards[0].components[1].extra.at("image_max_height") == "128.5", "image height limits round trip for images and carousels");
+    for (const auto component : {0, 1}) {
+      for (const auto value : {"0", "-32", "4097", "true", "\"128\"", "null"}) {
+        auto invalid = doc; invalid.boards[0].components[component].extra["image_max_height"] = value;
+        rejects([&] { serialize_project_document(invalid); });
+      }
+    }
     auto invalid = doc; invalid.boards[0].components[0].extra["image_mode"] = "\"stretch\"";
     rejects([&] { serialize_project_document(invalid); });
     invalid = doc; invalid.boards[0].components[0].extra["image_id"] = "42";

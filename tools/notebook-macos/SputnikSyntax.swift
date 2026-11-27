@@ -10,6 +10,9 @@ import AppKit
 /// editors must be useful while a cell is incomplete or temporarily invalid.
 public enum SputnikSyntaxCategory: String, CaseIterable {
     case keyword
+    case argumentLabel
+    case symbol
+    case functionCall
     case constant
     case className
     case number
@@ -87,6 +90,12 @@ public enum SputnikSyntax {
         switch category {
         case .keyword:
             return NotebookPalette.syntaxKeyword
+        case .argumentLabel:
+            return NotebookPalette.syntaxArgument
+        case .symbol:
+            return NotebookPalette.syntaxSymbol
+        case .functionCall:
+            return NotebookPalette.syntaxCall
         case .constant:
             return NotebookPalette.syntaxKeyword
         case .className:
@@ -123,6 +132,7 @@ private final class Scanner {
     private var lineStart = true
     private var lineIndent = 0
     private var bracketDepth = 0
+    private var delimiters: [UInt32] = []
     private var macroState = 0
     private var macroHeaderIndent = 0
     private var macroBodyIndent = 0
@@ -143,8 +153,15 @@ private final class Scanner {
     // the editor agree with Sputnik's shipped Vim/VS Code grammars.
     private static let contextualKeywords: Set<String> = [
         "as", "get", "set", "var", "native", "macro", "string_tag",
-        "pattern", "with", "numeric", "quote", "owned", "borrowed",
+        "pattern", "with", "with_index", "numeric", "quote", "owned", "borrowed",
         "collected",
+    ]
+
+    private static let symbolPrefixes: Set<String> = [
+        "(", "[", "{", ",", ":", ";", "=", "+", "-", "*", "**", "/", "//", "%",
+        "==", "===", "!=", "<", "<=", ">", ">=", "<=>", "<<", ">>", "&", "^", "??",
+        "return", "throw", "raise", "break", "next", "then", "when", "in", "not", "and", "or",
+        "if", "unless", "while", "until", "case", "catch",
     ]
 
     init(_ source: String) {
@@ -186,6 +203,7 @@ private final class Scanner {
                 emit(start: index, end: index + 2, category: .punctuation)
                 index += 2
                 bracketDepth += 1
+                delimiters.append(123)
                 recordMacroToken()
                 continue
             }
@@ -195,6 +213,10 @@ private final class Scanner {
                     index += 1
                 }
                 emit(start: start, end: index, category: .comment)
+                continue
+            }
+
+            if value == 58, scanSymbol() {
                 continue
             }
 
@@ -225,8 +247,14 @@ private final class Scanner {
                 let start = index
                 index += length
                 if category == .punctuation {
-                    if value == 40 || value == 91 || value == 123 { bracketDepth += 1 }
-                    if value == 41 || value == 93 || value == 125 { bracketDepth = max(0, bracketDepth - 1) }
+                    if value == 40 || value == 91 || value == 123 {
+                        bracketDepth += 1
+                        delimiters.append(value)
+                    }
+                    if value == 41 || value == 93 || value == 125 {
+                        bracketDepth = max(0, bracketDepth - 1)
+                        _ = delimiters.popLast()
+                    }
                 }
                 emit(start: start, end: index, category: category)
                 if value == 58, macroState == 2, bracketDepth == 0 {
@@ -295,10 +323,13 @@ private final class Scanner {
             return
         }
 
-        let category: SputnikSyntaxCategory
+        var category: SputnikSyntaxCategory
         if expectingClassName {
             category = .className
             expectingClassName = false
+        } else if let end = nameLabelEnd() {
+            category = .argumentLabel
+            index = end
         } else if word == "then" || word == "next" {
             let memberName = [".", "#", "&"].contains(result.last?.text ?? "")
             category = !memberName && isControlKeyword(word, at: start) ? .keyword : .identifier
@@ -313,10 +344,76 @@ private final class Scanner {
         } else {
             category = .identifier
         }
+        let memberName = [".", ".?."].contains(result.last?.text ?? "")
+        if category == .identifier || (memberName && [.keyword, .className].contains(category)),
+           let end = callNameEnd() {
+            category = .functionCall
+            index = end
+        }
         emit(start: start, end: index, category: category)
 
-        if word == "class" || word == "mixin" { expectingClassName = true }
+        if category == .keyword && (word == "class" || word == "mixin") { expectingClassName = true }
         recordMacroIdentifier(word, category: category)
+    }
+
+    private func callNameEnd() -> Int? {
+        // Follow a receiver chain back to exclude declarations and references,
+        // including `def self.run(...)` and `&Namespace.run`.
+        var before = result.count - 1
+        if before >= 0 && result[before].text == "#" { return nil }
+        while before >= 1 && [".", ".?."].contains(result[before].text) {
+            before -= 2
+        }
+        if before >= 0 && ["def", "&"].contains(result[before].text) { return nil }
+
+        var end = index
+        if (current == 63 && peekValue != 61 && peekValue != 63) ||
+           (current == 33 && peekValue != 61) { end += 1 }
+        var following = end
+        while following < scalars.count && [32, 9].contains(scalars[following].value) { following += 1 }
+        let next = following < scalars.count ? scalars[following].value : 0
+        let member = [".", ".?."].contains(result.last?.text ?? "")
+        let explicit = next == 40 || matches(".(", at: following) || matches(".?.(", at: following)
+        let block = member && (next == 58 || next == 124)
+        let mutating = member && end > index && current == 33 && next != 61
+        return explicit || block || mutating ? end : nil
+    }
+
+    private func nameLabelEnd() -> Int? {
+        // `f(live:)` and `{live:}` share the same label styling. Require a
+        // label boundary to distinguish keys from values and block/slice colons.
+        guard let opening = delimiters.last, opening == 40 || opening == 123,
+              let previous = result.last(where: { $0.category != .comment }),
+              previous.text == (opening == 40 ? "(" : "{") || previous.text == "," else { return nil }
+        var end = index
+        if (current == 63 && peekValue != 61 && peekValue != 63) ||
+           (current == 33 && peekValue != 61) { end += 1 }
+        var colon = end
+        while colon < scalars.count && [32, 9].contains(scalars[colon].value) { colon += 1 }
+        return colon < scalars.count && scalars[colon].value == 58 ? end : nil
+    }
+
+    private func scanSymbol() -> Bool {
+        guard isIdentifierStart(peekValue) else { return false }
+        if let previous = result.last(where: { $0.category != .comment }),
+           !Self.symbolPrefixes.contains(previous.text) {
+            let end = NSMaxRange(previous.range)
+            let gap = (source as NSString).substring(with:
+                NSRange(location: end, length: scalars[index].utf16Start - end))
+            let optionalIndex = previous.text == "?" && result.dropLast().last?.text == "["
+            // A colon attached to a value is a label, slice/range separator
+            // or block header. A fresh expression can begin with a symbol.
+            guard gap.contains("\n") || gap.contains("\r") || optionalIndex ||
+                  (["else", "|"].contains(previous.text) && !gap.isEmpty) else { return false }
+        }
+        let start = index
+        index += 1
+        while index < scalars.count && isIdentifierPart(current) { index += 1 }
+        if (current == 63 && peekValue != 61 && peekValue != 63) ||
+           (current == 33 && peekValue != 61) { index += 1 }
+        emit(start: start, end: index, category: .symbol)
+        recordMacroToken()
+        return true
     }
 
     private func isControlKeyword(_ word: String, at start: Int) -> Bool {
@@ -332,7 +429,7 @@ private final class Scanner {
         if word == "then" {
             guard !beginsLine, let previous = previous else { return false }
             switch previous.category {
-            case .identifier, .variable, .className, .number, .string, .constant:
+            case .identifier, .variable, .className, .number, .string, .constant, .symbol, .functionCall:
                 return previous.text != "def"
             case .punctuation:
                 return [")", "]", "}"].contains(previous.text)
@@ -524,7 +621,7 @@ private final class Scanner {
     }
 
     private func operatorOrPunctuationLength(at position: Int) -> (Int, SputnikSyntaxCategory)? {
-        let operators = [".?.", "...", "<=>", "===", "**", "//", "~=", "==", "!=", "<<", ">>", "<=", ">=", "->", ".."]
+        let operators = [".?.", "...", "<=>", "===", "??", "**", "//", "~=", "==", "!=", "<<", ">>", "<=", ">=", "->", ".."]
         for spelling in operators {
             if matches(spelling, at: position) { return (spelling.unicodeScalars.count, .operator) }
         }

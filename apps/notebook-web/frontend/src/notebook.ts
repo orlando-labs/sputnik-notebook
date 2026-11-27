@@ -1,6 +1,7 @@
 import { parseDocumentJSON } from './document-json'
 import type { InputDefinition, CellUI } from './inputs'
 import type { NotebookBoard } from './boards'
+import { parseBookmarks, type CodeBookmark } from './bookmarks'
 export interface NotebookCell {
   id: string
   kind: string
@@ -29,6 +30,7 @@ export interface NotebookDocument {
   auto_imports?: string[]
   inputs?: InputDefinition[]
   boards?: NotebookBoard[]
+  bookmarks?: CodeBookmark[]
   [key: string]: unknown
 }
 export interface StoredNotebook { revision: string; document: string }
@@ -43,6 +45,9 @@ export function parseNotebook(stored: StoredNotebook): NotebookDocument {
       (document.modules != null && (!Array.isArray(document.modules) || !document.modules.every((item: NotebookModule) => typeof item.id === 'string' && typeof item.path === 'string'))) ||
       (document.auto_imports != null && (!Array.isArray(document.auto_imports) || !document.auto_imports.every((item: unknown) => typeof item === 'string')))) {
     throw new Error('This notebook format is not supported by the web editor. Its saved document has not been changed.')
+  }
+  if (document.bookmarks !== undefined && (!Array.isArray(document.bookmarks) || parseBookmarks(JSON.stringify(document.bookmarks)).length !== document.bookmarks.length)) {
+    throw new Error('The notebook contains unsupported bookmarks. Its saved document has not been changed.')
   }
   return document
 }

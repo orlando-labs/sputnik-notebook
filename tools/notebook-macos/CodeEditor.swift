@@ -18,6 +18,9 @@ struct CodeEditor: NSViewRepresentable {
     var fillsHeight = false
     var errorRanges: [NotebookSourceRange] = []
     var selectionRequest: NotebookSourceSelection?
+    var bookmarkedLines: Set<Int> = []
+    var onToggleBookmark: ((Int) -> Void)?
+    var onNavigateBookmark: (Int) -> Void = { _ in }
     var onFocus: () -> Void = {}
     var onRun: () -> Void = {}
 
@@ -68,6 +71,7 @@ struct CodeEditor: NSViewRepresentable {
             applySyntax(to: storage)
         }
         textView.showsLineNumbers = !language.isConfig
+        textView.bookmarkedLines = bookmarkedLines
         textView.updateDecorations(errorRanges)
         textView.setAccessibilityLabel(editorLabel)
         scrollView.documentView = textView
@@ -82,6 +86,9 @@ struct CodeEditor: NSViewRepresentable {
         textView.isEditable = editable
         textView.setAccessibilityLabel(editorLabel)
         textView.onFocus = onFocus
+        textView.onToggleBookmark = onToggleBookmark
+        textView.onNavigateBookmark = onNavigateBookmark
+        textView.bookmarkedLines = bookmarkedLines
 
         // Runtime snapshots arrive frequently. Assign only when the source
         // itself changed so the normal snapshot path never disturbs selection
@@ -132,6 +139,8 @@ struct CodeEditor: NSViewRepresentable {
         func install(_ textView: FocusTrackingTextView) {
             textView.delegate = self
             textView.onFocus = parent.onFocus
+            textView.onToggleBookmark = parent.onToggleBookmark
+            textView.onNavigateBookmark = parent.onNavigateBookmark
             textView.onUndoRedo = { [weak self, weak textView] in
                 guard let textView else { return }
                 self?.sourceDidChange(in: textView)
@@ -150,7 +159,7 @@ struct CodeEditor: NSViewRepresentable {
                       textView.window != nil,
                       (textView.enclosingScrollView?.contentSize.height ?? 0) > 0,
                       textView.string.utf16.elementsEqual(request.source.utf16),
-                      textView.revealSourceRange(request.range) else { return }
+                      (request.characters.map { textView.revealCharacters($0, focus: request.focus) } ?? textView.revealSourceRange(request.range)) else { return }
                 self.revealedSelection = request.id
             }
         }
@@ -181,6 +190,11 @@ struct CodeEditor: NSViewRepresentable {
                 highlight(textView)
                 return
             }
+            // These operations refer to ranges in the old buffer. Only a true
+            // external replacement enters this path; matching snapshots keep
+            // local history, and config draft replacements above stay undoable.
+            textView.breakUndoCoalescing()
+            undoManager?.removeAllActions()
             undoManager?.disableUndoRegistration()
             isApplyingExternalSource = true
             storage.beginEditing()
@@ -427,10 +441,22 @@ enum NotebookMarkdownSyntax {
 }
 
 class FocusTrackingTextView: NSTextView {
+    // SwiftUI can destroy a cell editor while its window stays alive. Keep
+    // native text undo targets out of the window's longer-lived undo stack.
+    private let editorUndoManager = UndoManager()
+    override var undoManager: UndoManager? { editorUndoManager }
+
+    deinit {
+        editorUndoManager.removeAllActions()
+    }
+
     var onFocus: () -> Void = {}
     var onUndoRedo: () -> Void = {}
     var onLayout: () -> Void = {}
     var showsLineNumbers = false
+    var onToggleBookmark: ((Int) -> Void)?
+    var onNavigateBookmark: (Int) -> Void = { _ in }
+    var bookmarkedLines: Set<Int> = [] { didSet { if oldValue != bookmarkedLines { needsDisplay = true } } }
     private static let gutterFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private static let gutterLeadingPadding: CGFloat = 6
     private static let gutterTrailingPadding: CGFloat = 8
@@ -453,7 +479,13 @@ class FocusTrackingTextView: NSTextView {
     func revealSourceRange(_ range: NotebookSourceRange) -> Bool {
         guard !hasMarkedText(),
               let selection = NotebookSourceLines(string).selection(for: range, in: string as NSString) else { return false }
-        window?.makeFirstResponder(self)
+        return revealCharacters(selection)
+    }
+
+    @discardableResult
+    func revealCharacters(_ selection: NSRange, focus: Bool = true) -> Bool {
+        guard !hasMarkedText(), selection.location >= 0, NSMaxRange(selection) <= string.utf16.count else { return false }
+        if focus { window?.makeFirstResponder(self) }
         setSelectedRange(selection)
         if let layoutManager, let textContainer {
             layoutManager.ensureLayout(for: textContainer)
@@ -473,7 +505,7 @@ class FocusTrackingTextView: NSTextView {
             sourceLines = NotebookSourceLines(source)
             let digits = String(sourceLines.lines.count).count
             let width = (String(repeating: "0", count: digits) as NSString).size(withAttributes: [.font: Self.gutterFont]).width
-            textContainerInset = NSSize(width: ceil(width) + Self.gutterLeadingPadding + Self.gutterTrailingPadding,
+            textContainerInset = NSSize(width: ceil(width) + Self.gutterLeadingPadding + Self.gutterTrailingPadding + (onToggleBookmark == nil ? 0 : 18),
                                         height: textContainerInset.height)
         }
         if !errorRanges.isEmpty {
@@ -513,6 +545,15 @@ class FocusTrackingTextView: NSTextView {
                     NSRect(x: 0, y: y, width: bounds.width, height: rect.height).fill()
                 }
                 guard sourceLines.lines[line].lowerBound == offset else { return }
+                if bookmarkedLines.contains(line) {
+                    let marker = NSBezierPath()
+                    marker.move(to: NSPoint(x: 5, y: y + 3))
+                    marker.line(to: NSPoint(x: 14, y: y + 3))
+                    marker.line(to: NSPoint(x: 14, y: y + rect.height - 3))
+                    marker.line(to: NSPoint(x: 9.5, y: y + rect.height - 6))
+                    marker.line(to: NSPoint(x: 5, y: y + rect.height - 3))
+                    marker.close(); NSColor.controlAccentColor.setFill(); marker.fill()
+                }
                 let label = String(line + 1) as NSString
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: Self.gutterFont,
@@ -536,6 +577,32 @@ class FocusTrackingTextView: NSTextView {
             NSRect(x: origin.x, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
         }
         super.draw(dirtyRect)
+    }
+
+    @objc func toggleCodeBookmark(_ sender: Any?) {
+        guard onToggleBookmark != nil, !hasMarkedText() else { return }
+        onToggleBookmark?(NotebookSourceLines(string).line(at: selectedRange().location))
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.keyCode == 120, onToggleBookmark != nil, !hasMarkedText() {
+            if modifiers == .command || modifiers == .control { toggleCodeBookmark(nil); return }
+            if modifiers.isEmpty || modifiers == .shift { onNavigateBookmark(modifiers == .shift ? -1 : 1); return }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if showsLineNumbers, let onToggleBookmark, point.x < textContainerOrigin.x,
+           let layoutManager, let textContainer, !hasMarkedText() {
+            let offset = layoutManager.characterIndex(for: NSPoint(x: 0, y: max(0, point.y - textContainerOrigin.y)), in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+            onFocus()
+            onToggleBookmark(NotebookSourceLines(string).line(at: offset))
+            return
+        }
+        super.mouseDown(with: event)
     }
 
     // AppKit can restore the buffer without sending textDidChange on undo.

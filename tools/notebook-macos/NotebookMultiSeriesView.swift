@@ -5,6 +5,64 @@ struct NotebookChartSeriesSnapshot: Equatable {
     let settings: NotebookChartSeries
     let chart: NotebookLiveChart
 }
+
+/// Shared row packing for the interactive legend and its PNG counterpart.
+struct NotebookChartLegendLayout {
+    static let horizontalSpacing: CGFloat = 12
+    static let verticalSpacing: CGFloat = 4
+    static let markerWidth: CGFloat = 13
+    let frames: [CGRect]
+    let size: CGSize
+
+    init(sizes: [CGSize], width: CGFloat) {
+        let width = max(1, width.isFinite ? width : 1)
+        var frames: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        for size in sizes {
+            let item = CGSize(width: min(width, max(1, ceil(size.width))), height: max(24, ceil(size.height)))
+            if x > 0 && x + item.width > width {
+                x = 0; y += rowHeight + Self.verticalSpacing; rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: item))
+            x += item.width + Self.horizontalSpacing; rowHeight = max(rowHeight, item.height)
+        }
+        self.frames = frames
+        self.size = CGSize(width: width, height: sizes.isEmpty ? 0 : y + rowHeight)
+    }
+
+    static func measure(_ series: [NotebookChartSeriesSnapshot], width: CGFloat) -> Self {
+        let width = max(1, width), font = NotebookPlotTypography.tick
+        let sizes = series.map { value -> CGSize in
+            let text = value.settings.title as NSString
+            let itemWidth = min(width, ceil(text.size(withAttributes: [.font: font]).width) + markerWidth)
+            let textSize = text.boundingRect(with: CGSize(width: max(1, itemWidth - markerWidth), height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).size
+            return CGSize(width: itemWidth, height: ceil(textSize.height) + 8)
+        }
+        return Self(sizes: sizes, width: width)
+    }
+}
+
+private struct NotebookChartLegendFlow: Layout {
+    private func layout(width: CGFloat, subviews: Subviews) -> NotebookChartLegendLayout {
+        let sizes = subviews.map { view -> CGSize in
+            let ideal = view.sizeThatFits(.unspecified)
+            return view.sizeThatFits(ProposedViewSize(width: min(width, ideal.width), height: nil))
+        }
+        return NotebookChartLegendLayout(sizes: sizes, width: width)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let idealWidth = subviews.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(.unspecified).width + NotebookChartLegendLayout.horizontalSpacing }
+        return layout(width: max(1, proposal.width ?? idealWidth), subviews: subviews).size
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = layout(width: bounds.width, subviews: subviews).frames
+        for (index, view) in subviews.enumerated() {
+            let frame = frames[index]
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+}
 enum NotebookMultiSeriesScene {
     static func make(_ series: [NotebookChartSeriesSnapshot], style: NotebookLiveChartStyle, size: CGSize, full: Bool = false) -> NotebookPlotScene? {
         let points = series.flatMap { $0.chart.points }
@@ -20,7 +78,7 @@ enum NotebookMultiSeriesScene {
             let command = points.count == 1 ? PlotCommand(point: points[0], color: series.settings.stroke, radius: 3) : PlotCommand(line: points, stroke: series.settings.stroke, width: 2)
             return PlotSceneLayer(kind: points.count == 1 ? "points" : "line", commands: [command])
         }
-        return NotebookPlotScene(version: scene.version, bounds: bounds, frame: frame, padding: scene.padding, color_scale: false, aspect_equal: false, y_down: false, axes: true, background: scene.background, title: scene.title, x_label: scene.x_label, y_label: scene.y_label, layers: layers, decorations: scene.decorations)
+        return NotebookPlotScene(version: scene.version, bounds: bounds, frame: frame, padding: scene.padding, color_scale: false, aspect_equal: false, y_down: false, axes: true, background: scene.background, title: scene.title, x_label: scene.x_label, y_label: scene.y_label, layers: layers, decorations: scene.decorations, typography: scene.typography, ticks: scene.ticks, paper: scene.paper)
     }
 }
 final class NotebookMultiSeriesRenderState: ObservableObject {
@@ -34,11 +92,14 @@ final class NotebookMultiSeriesRenderState: ObservableObject {
         let revision = revision, domain = scene?.initialViewport
         if domain != self.domain { DispatchQueue.main.async { [weak self] in if self?.revision == revision { self?.domain = domain } } }
     }
-    func png(viewport: PlotViewport?) -> Data? {
+    func png(viewport: PlotViewport?, series selection: [NotebookChartSeriesSnapshot]? = nil) -> Data? {
+        // The caller freezes the current selection, even if its canvas redraw is
+        // still throttled. Do not export a stale pre-toggle capture.
+        let series = selection ?? self.series
         guard let style, let scene = NotebookMultiSeriesScene.make(series, style: style, size: size, full: true) else { return nil }
-        // Keep visible series names and colors in the exported image too.
-        let columns = max(1, Int(size.width / 180)), rows = (series.count + columns - 1) / columns
-        let height = size.height + Double(rows * 22 + 16), scale = 2.0
+        let inset: CGFloat = 14
+        let legend = NotebookChartLegendLayout.measure(series, width: max(1, size.width - inset * 2))
+        let height = size.height + legend.size.height + 16, scale = 2.0
         let width = Int(size.width * scale), pixelsHigh = Int(height * scale)
         guard width > 0, pixelsHigh > 0, width <= 8192, pixelsHigh <= 8192, width * pixelsHigh <= 16_000_000,
               let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: pixelsHigh, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
@@ -46,14 +107,18 @@ final class NotebookMultiSeriesRenderState: ObservableObject {
         NSGraphicsContext.saveGraphicsState()
         let cg = graphics.cgContext; cg.translateBy(x: 0, y: Double(pixelsHigh)); cg.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
-        NSColor.white.setFill(); NSBezierPath(rect: CGRect(x: 0, y: 0, width: size.width, height: height)).fill()
+        scene.drawBackground(size: CGSize(width: size.width, height: height))
         scene.draw(view: viewport ?? scene.initialViewport, size: size)
         for (index, value) in series.enumerated() {
-            let x = Double(index % columns) * size.width / Double(columns) + 14, y = size.height + 8 + Double(index / columns) * 22
+            let frame = legend.frames[index].offsetBy(dx: inset, dy: size.height + 8)
+            let x = frame.minX, y = frame.minY
             let color = PlotCommand.color(value.settings.stroke) ?? .black
-            color.setFill(); NSBezierPath(ovalIn: CGRect(x: x, y: y + 4, width: 7, height: 7)).fill()
+            color.setFill(); NSBezierPath(ovalIn: CGRect(x: x, y: y + 8, width: 7, height: 7)).fill()
             let text = value.settings.title as NSString
-            text.draw(in: CGRect(x: x + 13, y: y, width: size.width / Double(columns) - 30, height: 18), withAttributes: [.font: NotebookPlotTypography.tick, .foregroundColor: color])
+            text.draw(with: CGRect(x: x + NotebookChartLegendLayout.markerWidth, y: y + 4,
+                                   width: max(1, frame.width - NotebookChartLegendLayout.markerWidth), height: max(1, frame.height - 8)),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading],
+                      attributes: [.font: NotebookPlotTypography.tick, .foregroundColor: color])
         }
         NSGraphicsContext.restoreGraphicsState()
         return bitmap.representation(using: .png, properties: [:])
@@ -129,7 +194,11 @@ struct NotebookMultiSeriesView: View {
     var height: CGFloat? = nil
     var sourceCell: NotebookCell? = nil
     @State private var hidden: Set<String> = []
-    @State private var viewport: PlotViewport?
+    @State private var axisLimits: PlotAxisLimits?
+    private var viewport: PlotViewport? { axisLimits?.viewport }
+    private var viewportBinding: Binding<PlotViewport?> {
+        Binding(get: { viewport }, set: { axisLimits = $0.map(PlotAxisLimits.init) })
+    }
     @State private var error: String?
     @StateObject private var renderState = NotebookMultiSeriesRenderState()
     private var all: [NotebookChartSeriesSnapshot] {
@@ -140,31 +209,56 @@ struct NotebookMultiSeriesView: View {
             return .init(settings: settings, chart: chart ?? NotebookLiveChart(id: settings.id, points: [], total_points: 0, replace_chart: true))
         }
     }
-    private var style: NotebookLiveChartStyle { .init(title: component.title, xLabel: component.x_label ?? "X", yLabel: component.y_label ?? "Y", stroke: component.stroke ?? "#86505f", yMin: component.y_min, yMax: component.y_max, xMin: component.x_min, xMax: component.x_max) }
+    private var visible: [NotebookChartSeriesSnapshot] { all.filter { !hidden.contains($0.settings.id) } }
+    private var style: NotebookLiveChartStyle { NotebookLiveChartStyle(title: component.title, xLabel: component.x_label ?? "X", yLabel: component.y_label ?? "Y", stroke: component.stroke ?? "#86505f", yMin: component.y_min, yMax: component.y_max, xMin: component.x_min, xMax: component.x_max, appearance: NotebookLiveChartAppearance(rawValue: component.settings.chart_style ?? "") ?? .plain).applying(axisLimits) }
+    private var plotHeight: CGFloat { height.map { max(180, $0 - 60) } ?? 300 }
+    private var historyStatus: String? {
+        let stale = all.filter { isStale($0.settings.id) }.count
+        let limited = all.filter { $0.chart.total_points > UInt64($0.chart.points.count) }.count
+        let parts = [stale > 0 ? "Previous samples · stale (\(stale) series)" : nil,
+                     limited > 0 ? "Limited history (\(limited) series)" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    private var historyDetails: String {
+        all.filter { isStale($0.settings.id) || $0.chart.total_points > UInt64($0.chart.points.count) }.map {
+            "\($0.settings.title): \($0.chart.points.count) retained / \($0.chart.total_points) points" + (isStale($0.settings.id) ? " · stale" : "")
+        }.joined(separator: "\n")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) { HStack {
+            NotebookPlotControls(initialViewport: renderState.domain, viewport: viewportBinding, axisLimits: $axisLimits, onSave: save) {
+                Group {
+                    if visible.contains(where: { !$0.chart.points.isEmpty }) {
+                        NotebookMultiSeriesCanvas(series: visible, style: style,
+                            running: model.executingWorker, viewport: viewportBinding, renderState: renderState)
+                    } else if visible.isEmpty {
+                        ContentUnavailableView("No visible series", systemImage: "chart.xyaxis.line", description: Text("Enable a series in the legend below."))
+                    } else { ContentUnavailableView("Waiting for series", systemImage: "chart.xyaxis.line", description: Text("Publish points to the configured channels.")) }
+                }
+                .frame(height: plotHeight)
+                .modifier(NotebookLiveChartSurface(appearance: style.appearance, shadow: component.shadow ?? false))
+            }
+            NotebookChartLegendFlow {
                 ForEach(component.settings.series ?? []) { series in
                     Button { if !hidden.insert(series.id).inserted { hidden.remove(series.id) } } label: {
-                        Label(series.title, systemImage: hidden.contains(series.id) ? "circle" : "circle.fill")
-                            .foregroundStyle(Color(nsColor: NotebookPalette.native(UInt32(series.stroke.dropFirst(), radix: 16) ?? 0x86505f)))
-                    }.buttonStyle(.plain).font(.caption).accessibilityLabel("Toggle series \(series.title)")
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: hidden.contains(series.id) ? "circle" : "circle.fill")
+                                .resizable().frame(width: 7, height: 7).padding(.top, 4)
+                            Text(series.title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 4).frame(minHeight: 24, alignment: .leading).contentShape(Rectangle())
+                        .foregroundStyle(Color(nsColor: NotebookPalette.native(UInt32(series.stroke.dropFirst(), radix: 16) ?? 0x86505f)))
+                        .opacity(hidden.contains(series.id) ? 0.5 : 1)
+                    }.buttonStyle(.plain).font(Font(NotebookPlotTypography.tick))
+                        .accessibilityLabel("Toggle series \(series.title)")
+                        .accessibilityValue(hidden.contains(series.id) ? "Hidden" : "Visible")
                 }
-            } }
-            NotebookPlotControls(initialViewport: renderState.domain, viewport: $viewport, onSave: save) {
-                if all.contains(where: { !hidden.contains($0.settings.id) && !$0.chart.points.isEmpty }) {
-                    NotebookMultiSeriesCanvas(series: all.filter { !hidden.contains($0.settings.id) }, style: style,
-                        running: model.executingWorker, viewport: $viewport, renderState: renderState)
-                } else { ContentUnavailableView("Waiting for series", systemImage: "chart.xyaxis.line", description: Text("Publish points to the configured channels.")) }
-            }.frame(height: height.map { max(180, $0 - 60) } ?? 300)
-                .background(.white, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
-            ForEach(all, id: \.settings.id) { series in
-                if isStale(series.settings.id) || series.chart.total_points > UInt64(series.chart.points.count) {
-                    Text("\(series.settings.title): \(series.chart.points.count) retained / \(series.chart.total_points) points" + (isStale(series.settings.id) ? " · stale" : ""))
-                        .font(.caption2).foregroundStyle(NotebookPalette.muted)
-                }
+            }.fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            if let historyStatus {
+                Text(historyStatus).font(.caption2).foregroundStyle(NotebookPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true).help(historyDetails)
             }
-            if let caption = component.caption, !caption.isEmpty { Text(caption).font(.caption).foregroundStyle(NotebookPalette.muted) }
+            if let caption = component.caption, !caption.isEmpty { Text(caption).font(.caption).foregroundStyle(NotebookPalette.muted).fixedSize(horizontal: false, vertical: true) }
             if let error { Text(error).font(.caption).foregroundStyle(NotebookPalette.error) }
         }
     }
@@ -173,7 +267,9 @@ struct NotebookMultiSeriesView: View {
         return model.liveChartIsStale(channel, in: tab)
     }
     private func save() {
-        guard let bytes = renderState.png(viewport: viewport) else { error = "Unable to render plot."; return }
+        let selected = visible
+        guard !selected.isEmpty else { error = "Enable at least one series before saving the chart."; return }
+        guard let bytes = renderState.png(viewport: viewport, series: selected) else { error = "Unable to render plot."; return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [.png]; panel.nameFieldStringValue = "series.png"
         if panel.runModal() == .OK, let url = panel.url { do { try bytes.write(to: url, options: .atomic) } catch { self.error = error.localizedDescription } }
     }

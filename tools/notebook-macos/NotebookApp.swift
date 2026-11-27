@@ -70,6 +70,10 @@ final class NotebookAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
         model.onChange = { [weak self] in self?.refreshWindow() }
         boardWindow = NotebookBoardWindow(model: model, preferences: preferences, workspace: window)
+        model.requestSearchWindow = { [weak self] detached in
+            if detached { self?.boardWindow?.window?.makeKeyAndOrderFront(nil) }
+            else { self?.window.makeKeyAndOrderFront(nil) }
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let arguments = CommandLine.arguments
@@ -138,6 +142,23 @@ final class NotebookAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
         attach("Edit", submenu: edit, to: menu)
 
+        let find = NSMenu(title: "Find")
+        add("Find…", action: #selector(findInPage(_:)), key: "f", to: find)
+        add("Find in Notebook…", action: #selector(findInNotebook(_:)), key: "f", to: find).keyEquivalentModifierMask = [.command, .shift]
+        add("Replace…", action: #selector(replaceInPage(_:)), key: "f", to: find).keyEquivalentModifierMask = [.command, .option]
+        add("Replace in Notebook…", action: #selector(replaceInNotebook(_:)), key: "h", to: find).keyEquivalentModifierMask = [.command, .shift]
+        add("Find Next", action: #selector(findNext(_:)), key: "g", to: find)
+        add("Find Previous", action: #selector(findPrevious(_:)), key: "g", to: find).keyEquivalentModifierMask = [.command, .shift]
+        attach("Find", submenu: find, to: menu)
+
+        let bookmarks = NSMenu(title: "Bookmarks")
+        let toggle = add("Toggle Bookmark", action: Selector(("toggleCodeBookmark:")), key: "\u{F705}", to: bookmarks, target: nil)
+        toggle.keyEquivalentModifierMask = [.command]
+        add("Next Bookmark", action: #selector(nextBookmark(_:)), key: "\u{F705}", to: bookmarks).keyEquivalentModifierMask = []
+        add("Previous Bookmark", action: #selector(previousBookmark(_:)), key: "\u{F705}", to: bookmarks).keyEquivalentModifierMask = [.shift]
+        add("Show Bookmarks", action: #selector(showBookmarks(_:)), key: "", to: bookmarks)
+        attach("Bookmarks", submenu: bookmarks, to: menu)
+
         let notebook = NSMenu(title: "Notebook")
         add("Run Selected Cell", action: #selector(runCell(_:)), key: "\r", to: notebook)
         let all = add("Run All Cells", action: #selector(runAll(_:)), key: "\r", to: notebook)
@@ -184,6 +205,7 @@ final class NotebookAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if [#selector(findInPage(_:)), #selector(findInNotebook(_:)), #selector(replaceInPage(_:)), #selector(replaceInNotebook(_:)), #selector(findNext(_:)), #selector(findPrevious(_:))].contains(item.action) { return model.snapshot != nil && !model.boardEditorOpen && !model.search.replacing }
         if item.action == #selector(showAbout(_:)) { return true }
         if item.action == #selector(showSettings(_:)) { return true }
         if item.action == #selector(closeWindow(_:)) {
@@ -303,6 +325,15 @@ final class NotebookAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             self?.model.perform("add_dependency", text: url.path)
         }
     }
+    @objc private func findInPage(_ sender: Any?) { model.startSearch(notebook: false) }
+    @objc private func findInNotebook(_ sender: Any?) { model.startSearch(notebook: true) }
+    @objc private func replaceInPage(_ sender: Any?) { model.startSearch(notebook: false, replacing: true) }
+    @objc private func replaceInNotebook(_ sender: Any?) { model.startSearch(notebook: true, replacing: true) }
+    @objc private func findNext(_ sender: Any?) { model.advanceSearch(1) }
+    @objc private func findPrevious(_ sender: Any?) { model.advanceSearch(-1) }
+    @objc private func nextBookmark(_ sender: Any?) { model.advanceBookmark(1) }
+    @objc private func previousBookmark(_ sender: Any?) { model.advanceBookmark(-1) }
+    @objc private func showBookmarks(_ sender: Any?) { model.bookmarksVisible.toggle() }
     @objc private func save(_ sender: Any?) {
         model.perform("save", tab: boardWindowIsKey ? model.boardWindowSheet : model.activeBoard.flatMap { model.controller(for: $0) })
     }

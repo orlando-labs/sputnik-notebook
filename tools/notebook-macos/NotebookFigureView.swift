@@ -8,17 +8,51 @@ private struct FigureSelection: Identifiable {
     var viewport: PlotViewport? = nil
 }
 
+/// Use only as many columns as there are panels, then share the whole width.
+/// Measuring each row also keeps captions and open axis controls below plots.
+private struct NotebookFigureGridLayout: Layout {
+    private let horizontalSpacing: CGFloat = 16
+    private let verticalSpacing: CGFloat = 18
+
+    private func rows(width: CGFloat, subviews: Subviews) -> (columns: Int, cellWidth: CGFloat, heights: [CGFloat]) {
+        let minimum: CGFloat = subviews.count <= 2 ? 200 : 280
+        let columns = max(1, min(subviews.count, Int((width + horizontalSpacing) / (minimum + horizontalSpacing))))
+        let cellWidth = max(1, (width - CGFloat(columns - 1) * horizontalSpacing) / CGFloat(columns))
+        var heights: [CGFloat] = []
+        for index in subviews.indices {
+            let row = index / columns
+            if row == heights.count { heights.append(0) }
+            heights[row] = max(heights[row], subviews[index].sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height)
+        }
+        return (columns, cellWidth, heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = max(1, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 600)
+        let layout = rows(width: width, subviews: subviews)
+        return CGSize(width: width, height: layout.heights.reduce(0, +) + CGFloat(max(0, layout.heights.count - 1)) * verticalSpacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = rows(width: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for index in subviews.indices {
+            let column = index % layout.columns, row = index / layout.columns
+            if column == 0 && row > 0 { y += layout.heights[row - 1] + verticalSpacing }
+            subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (layout.cellWidth + horizontalSpacing), y: y),
+                                 anchor: .topLeading, proposal: ProposedViewSize(width: layout.cellWidth, height: layout.heights[row]))
+        }
+    }
+}
+
 struct NotebookFigureView: View, Equatable {
-    static func == (a: Self, b: Self) -> Bool { a.stale == b.stale && a.panels == b.panels }
+    static func == (a: Self, b: Self) -> Bool { a.stale == b.stale && a.panels == b.panels && a.shadow == b.shadow }
     let panels: [NotebookFigurePanel]
     let stale: Bool
+    var shadow: Bool? = nil
     @State private var selection: FigureSelection?
     @State private var viewports: [Int: PlotViewport] = [:]
-    private var columns: [GridItem] {
-        panels.count <= 2
-            ? Array(repeating: GridItem(.flexible(minimum: 200), spacing: 16, alignment: .top), count: max(1, panels.count))
-            : [GridItem(.adaptive(minimum: 280), spacing: 16, alignment: .top)]
-    }
+    @State private var exportError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,19 +61,22 @@ struct NotebookFigureView: View, Equatable {
                 Spacer()
                 if stale { Text("Previous result · stale").font(.caption).foregroundStyle(NotebookPalette.sputnik) }
             }.foregroundStyle(NotebookPalette.muted)
-            LazyVGrid(columns: columns, spacing: 18) {
+            NotebookFigureGridLayout {
                 ForEach(panels.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 7) {
                         if let scene = panels[index].scene {
                             NotebookPlotView(scene: scene, width: panels[index].width, height: panels[index].height,
                                 viewport: Binding(get: { viewports[index] }, set: { viewports[index] = $0 }),
-                                onOpen: { selection = FigureSelection(index: index, viewport: viewports[index]) })
+                                onOpen: { selection = FigureSelection(index: index, viewport: viewports[index]) },
+                                onSave: { save(index) },
+                                shadow: shadow ?? panels[index].shadow)
                         } else {
                           Button { selection = FigureSelection(index: index) } label: {
                             FigureImage(panel: panels[index])
                                 .frame(maxWidth: .infinity)
                                 .background(.white)
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(NotebookPalette.rule))
+                                .modifier(NotebookFigureShadow(enabled: shadow ?? panels[index].shadow))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Open figure panel \(NotebookFigurePanel.label(index)) \(panels[index].caption)")
@@ -47,6 +84,8 @@ struct NotebookFigureView: View, Equatable {
                         .overlay(alignment: .topTrailing) {
                             NotebookObjectMenu(title: "Figure actions") {
                                 Button("Open…") { selection = FigureSelection(index: index) }
+                                Divider()
+                                Button("Save PNG…") { save(index) }
                             }.padding(6)
                         }
                         }
@@ -58,6 +97,7 @@ struct NotebookFigureView: View, Equatable {
                     }
                 }
             }
+            if let exportError { Text(exportError).font(.caption).foregroundStyle(.red) }
         }
         .padding(13)
         .background(NotebookPalette.card, in: RoundedRectangle(cornerRadius: 9))
@@ -70,6 +110,27 @@ struct NotebookFigureView: View, Equatable {
             viewports = viewports.filter { panels.indices.contains($0.key) }
             if panels.isEmpty { selection = nil }
         }
+    }
+
+    private func save(_ index: Int) {
+        saveFigurePanel(panels[index], index: index, viewport: viewports[index]) { exportError = $0 }
+    }
+}
+
+private func saveFigurePanel(_ panel: NotebookFigurePanel, index: Int, viewport: PlotViewport?,
+                             onError: @escaping (String?) -> Void) {
+    // Render before opening the dialog so live updates cannot change the export.
+    guard let bytes = panel.png(viewport: viewport) else {
+        onError("Unable to render current plot view"); return
+    }
+    onError(nil)
+    let dialog = NSSavePanel()
+    dialog.allowedContentTypes = [.png]
+    dialog.nameFieldStringValue = "figure-\(NotebookFigurePanel.label(index).dropLast()).png"
+    dialog.begin { response in
+        guard response == .OK, let url = dialog.url else { return }
+        do { try bytes.write(to: url, options: .atomic) }
+        catch { onError(error.localizedDescription) }
     }
 }
 
@@ -106,7 +167,7 @@ private struct FigureLightbox: View {
     private var scene: NotebookPlotScene? { panel.scene }
     private func exportPanel() -> NotebookFigurePanel? {
         guard let scene else { return panel }
-        guard let data = scene.png(view: viewport ?? scene.initialViewport, width: panel.width, height: panel.height) else { return nil }
+        guard let data = panel.png(viewport: viewport ?? scene.initialViewport) else { return nil }
         return NotebookFigurePanel(mime: "image/png", caption: panel.caption, width: panel.width, height: panel.height, data: data)
     }
 
@@ -163,16 +224,7 @@ private struct FigureLightbox: View {
     }
 
     private func save() {
-        let dialog = NSSavePanel()
-        dialog.allowedContentTypes = [.png]
-        dialog.nameFieldStringValue = "figure-\(NotebookFigurePanel.label(index).dropLast()).png"
-        guard let rendered = exportPanel() else { error = "Unable to render current plot view"; return }
-        let bytes = rendered.data
-        dialog.begin { response in
-            guard response == .OK, let url = dialog.url else { return }
-            do { try bytes.write(to: url, options: .atomic) }
-            catch { self.error = error.localizedDescription }
-        }
+        saveFigurePanel(panel, index: index, viewport: viewport) { error = $0 }
     }
 }
 

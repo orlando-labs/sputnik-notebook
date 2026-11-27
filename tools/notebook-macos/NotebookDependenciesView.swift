@@ -15,6 +15,7 @@ struct NotebookDependenciesView: View {
     @State private var workerSettingsTarget: NotebookTab?
     @State private var showBookPermissions = false
     @State private var showNativeOptions = false
+    @State private var showPermissionReview = false
     private enum GrantAction { case registry, local, grantsOnly }
     private struct GrantChange {
         let approval: NotebookDependencyController.GrantApproval
@@ -37,6 +38,8 @@ struct NotebookDependenciesView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button("Review Permissions…") { showPermissionReview = true }
+                    .disabled(controller.busy || controller.catalogBusy)
                 Button("Refresh") { Task { await controller.load() } }.disabled(controller.busy || controller.catalogBusy)
             }
             Picker("Packages", selection: $ecosystem) {
@@ -49,7 +52,9 @@ struct NotebookDependenciesView: View {
             Divider()
             HStack {
                 if controller.busy || controller.catalogBusy { ProgressView().controlSize(.small) }
-                Text(controller.catalogBusy ? "Loading package versions and builds…" : controller.message).font(.callout)
+                Text(controller.catalogBusy
+                    ? (controller.packageUpdates.values.contains(.checking) ? "Checking for package updates…" : "Loading package versions and builds…")
+                    : controller.message).font(.callout)
                 Spacer()
                 if let started = controller.operationStartedAt {
                     TimelineView(.periodic(from: started, by: 1)) { context in
@@ -103,6 +108,9 @@ struct NotebookDependenciesView: View {
                 NotebookWorkerSettingsEditor(model: model, remote: remote, tab: nil,
                     document: model.documentIdentity, execution: remote.selected)
             }
+            .sheet(isPresented: $showPermissionReview, onDismiss: { Task { await controller.refreshWorkerGrants() } }) {
+                NotebookPermissionReviewView(model: model)
+            }
             .confirmationDialog("Remove \(removing?.id ?? "package") from this notebook?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
                 if let package = removing {
                     Button("Remove Package", role: .destructive) { removing = nil; Task { await controller.removePackage(package) } }
@@ -141,28 +149,7 @@ struct NotebookDependenciesView: View {
             List {
                 if controller.inventory.packages.isEmpty { Text("No Sputnik packages installed here.").foregroundStyle(.secondary) }
                 ForEach(controller.inventory.packages) { package in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label(package.displayName, systemImage: "shippingbox").help(package.name)
-                            if let variant = package.variant {
-                                Text(variant).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                    .help(package.digest ?? variant).textSelection(.enabled)
-                            }
-                        }
-                        if !package.version.isEmpty { Text(package.version).foregroundStyle(.secondary) }
-                        if let scope = package.scope { Text(scope == "shared" ? "Shared" : "This notebook").font(.caption).foregroundStyle(.secondary) }
-                        Spacer()
-                        if package.isMissing {
-                            Label("Missing", systemImage: "exclamationmark.triangle").foregroundStyle(NotebookPalette.sputnik)
-                            Button("Resolve in Registry…") {
-                                scroll.scrollTo("registry-installer", anchor: .top)
-                                Task { await controller.findPackageVersions(for: package) }
-                            }.disabled(controller.busy || controller.catalogBusy)
-                            .accessibilityIdentifier("dependency-find-missing-" + package.name)
-                        } else {
-                            Button("Remove", role: .destructive) { removing = package }.disabled(!controller.canChange)
-                        }
-                    }
+                    packageRow(package, scroll: scroll)
                 }
             }.frame(height: controller.inventory.packages.isEmpty ? 48 : 125)
             ForEach(controller.notebookPackageSuggestions) { suggestion in
@@ -234,6 +221,59 @@ struct NotebookDependenciesView: View {
                 }
             }
         }
+    }
+    private func packageRow(_ package: NotebookInstalledPackage, scroll: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(package.displayName, systemImage: "shippingbox").help(package.name)
+                    if let variant = package.variant {
+                        Text(variant).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .help(package.digest ?? variant).textSelection(.enabled)
+                    }
+                }
+                if !package.version.isEmpty { Text(package.version).foregroundStyle(.secondary) }
+                if let scope = package.scope { Text(scope == "shared" ? "Shared" : "This notebook").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if package.isMissing {
+                    Label("Missing", systemImage: "exclamationmark.triangle").foregroundStyle(NotebookPalette.sputnik)
+                    Button("Resolve in Registry…") {
+                        scroll.scrollTo("registry-installer", anchor: .top)
+                        Task { await controller.findPackageVersions(for: package) }
+                    }.disabled(controller.busy || controller.catalogBusy)
+                        .accessibilityIdentifier("dependency-find-missing-" + package.name)
+                } else {
+                    if case .available(let version) = controller.packageUpdates[package.id] {
+                        Button("Update to \(version)…") {
+                            scroll.scrollTo("registry-installer", anchor: .top)
+                            Task { await controller.preparePackageUpdate(package) }
+                        }.disabled(controller.busy || controller.catalogBusy)
+                            .accessibilityIdentifier("dependency-update-" + package.name)
+                    }
+                    Button {
+                        Task { await controller.checkPackageUpdate(package) }
+                    } label: {
+                        Label("Check for Updates", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                    }.help("Check for updates to " + package.displayName)
+                        .accessibilityLabel("Check for Updates to " + package.displayName)
+                        .accessibilityIdentifier("dependency-check-update-" + package.name)
+                        .disabled(controller.busy || controller.catalogBusy)
+                    Button("Remove", role: .destructive) { removing = package }
+                        .disabled(!controller.canChange).padding(.leading, 6)
+                }
+            }
+            Group {
+                switch controller.packageUpdates[package.id] {
+                case .checking:
+                    Text("Checking for updates…").foregroundStyle(.secondary)
+                case .current:
+                    Text("Up to date").foregroundStyle(.secondary)
+                case .failed(let error):
+                    Text("Update check failed: " + error).foregroundStyle(.red).textSelection(.enabled)
+                default: EmptyView()
+                }
+            }.font(.caption).accessibilityIdentifier("dependency-update-status-" + package.name)
+        }.buttonStyle(.bordered).controlSize(.small)
     }
     private var registryInstaller: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -20,7 +20,7 @@ enum RichTextInterpolation {
                 let display = variable.value.replacingOccurrences(of: "\r\n", with: "\u{2028}")
                     .replacingOccurrences(of: "\n", with: "\u{2028}").replacingOccurrences(of: "\r", with: "\u{2028}")
                 let bounded = String(display.prefix(4096)) + (display.count > 4096 ? "…" : "")
-                replacement = variable.stale ? "[\(name): stale — \(bounded)]" : bounded
+                replacement = variable.stale ? "[\(name): \(bounded)]" : bounded
             } else {
                 replacement = "[\(name): unavailable]"
             }
@@ -28,7 +28,20 @@ enum RichTextInterpolation {
                 attrs[.foregroundColor] = NotebookPalette.nativeAccent
                 attrs[.backgroundColor] = NotebookPalette.nativeAccent.withAlphaComponent(0.08)
             }
-            result.replaceCharacters(in: match.range, with: NSAttributedString(string: replacement, attributes: attrs))
+            let rendered = NSMutableAttributedString(string: replacement, attributes: attrs)
+            if variable?.stale == true {
+                let font = attrs[.font] as? NSFont ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+                var badgeAttrs = attrs
+                badgeAttrs[.font] = NSFont.systemFont(ofSize: max(6, font.pointSize * 0.5), weight: .bold)
+                badgeAttrs[.baselineOffset] = font.pointSize * 0.4
+                badgeAttrs[.foregroundColor] = NSColor.systemRed
+                badgeAttrs.removeValue(forKey: .backgroundColor)
+                badgeAttrs[.underlineStyle] = 0
+                badgeAttrs[.strikethroughStyle] = 0
+                badgeAttrs[.kern] = 0.2
+                rendered.append(NSAttributedString(string: "\u{00a0}STALE\u{00a0}", attributes: badgeAttrs))
+            }
+            result.replaceCharacters(in: match.range, with: rendered)
         }
         return result
     }
@@ -96,6 +109,9 @@ struct RichTextPreview: NSViewRepresentable {
     let formatting: String
     let variables: [NotebookTextVariable]
     var markdown = false
+    var reveal: NotebookTextReveal? = nil
+    final class Coordinator { var revealed: UUID? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = RichTextScrollView()
@@ -125,12 +141,17 @@ struct RichTextPreview: NSViewRepresentable {
             ((try? RichTextCodec.decode(text: text, formatting: formatting)) ?? NSAttributedString(string: text))
         let rendered = RichTextInterpolation.render(decoded, variables: variables)
         if !view.attributedString().isEqual(to: rendered) { view.textStorage?.setAttributedString(rendered) }
+        if let reveal, context.coordinator.revealed != reveal.id,
+           view.string.utf16.elementsEqual(reveal.text.utf16), NSMaxRange(reveal.range) <= view.string.utf16.count {
+            context.coordinator.revealed = reveal.id
+            DispatchQueue.main.async { if reveal.focus { view.window?.makeFirstResponder(view) }; view.setSelectedRange(reveal.range); view.scrollRangeToVisible(reveal.range) }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         let width = max(48, proposal.width ?? 640)
         guard let scroll = nsView as? RichTextScrollView else { return CGSize(width: width, height: 120) }
-        let naturalHeight = scroll.textHeight(width: width)
+        let naturalHeight = scroll.contentHeight(width: width)
         return CGSize(width: width, height: proposal.height.map { min(naturalHeight, max(0, $0)) } ?? naturalHeight)
     }
 }

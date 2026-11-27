@@ -192,7 +192,7 @@ test('published tables retain order, replace by ID, update live, preserve failur
     await page.getByRole('button', { name: 'Run cell 1', exact: true }).click()
     await expect(page.getByLabel('Cell error', { exact: true })).toContainText(/zero|Zero/)
     await expect(page.getByTestId('rich-table')).toHaveCount(2)
-    await expect(page.locator('.rich-stale-note')).toContainText('last successful result')
+    await expect(page.locator('.rich-stale-note').filter({ hasText: 'last successful result' })).toHaveCount(1)
     await expect(live.locator('tbody')).toContainText('2')
     await save(page, '42\n')
     await page.getByRole('button', { name: 'Run cell 1', exact: true }).click()
@@ -203,14 +203,17 @@ test('published tables retain order, replace by ID, update live, preserve failur
 
 test('real plot scene supports zoom, pan, reset and PNG export in responsive themes', async ({ page }) => {
   await login(page)
-  const source = 'from plot import figure\np = figure(width: 640, height: 420).title("Training loss").axes(x_label: "Step", y_label: "Loss")\np = p.line([[0, 0], [1, 1], [2, 4], [3, 9], [4, 16]]).points([[1, 1], [3, 9]])\np = p.vline(2, label: "Checkpoint", dy: 8).annotate([2, 4], "visible")\nnotebook.show(p, id: "loss", caption: "Training figure", throttle_ms: 0)\n42\n'
-  const { project } = await book(page, source, ['plot'])
+  const source = 'from plot import figure\nfrom notebook.ui import Figure\np = figure(width: 640, height: 420).title("Training loss").axes(x_label: "Step", y_label: "Loss")\np = p.line([[0, 0], [1, 1], [2, 4], [3, 9], [4, 16]]).points([[1, 1], [3, 9]])\np = p.vline(2, label: "Checkpoint", dy: 8).annotate([2, 4], "visible")\nnotebook.show(Figure(p, shadow: true), id: "loss", caption: "Training figure", throttle_ms: 0)\n42\n'
+  const { project } = await book(page, source, ['plot', 'ui'])
   try {
     const result = await run(page, project.id)
     expect(result.state).toBe('succeeded')
+    expect(result.cells[0].displays[0].shadow).toBe(true)
     expect(result.cells[0].displays[0].plot_scene).toContain('"version":2')
     const plot = page.getByTestId('rich-plot')
     await expect(plot).toBeVisible()
+    await expect(plot.locator('.plot-container')).toHaveClass(/figure-shadow/)
+    expect(await plot.locator('.plot-container').evaluate(element => getComputedStyle(element).boxShadow)).not.toBe('none')
     const canvas = plot.getByRole('img', { name: 'Training loss' })
     const original = await canvas.getAttribute('data-viewport')
     await plot.getByRole('button', { name: 'Zoom in', exact: true }).click()
@@ -345,6 +348,37 @@ test('graph paper redraws its data grid through zoom, reset, and PNG export', as
     await expect(canvas).toHaveAttribute('data-viewport', bounds!)
     await expect.poll(png).toBe(initial)
     await plot.screenshot({ path: '../build/graph-paper-web-original.png' })
+  } finally { await release(page, project.id) }
+})
+
+test('progress duration shows hours, minutes, seconds and days', async ({ page }) => {
+  await login(page)
+  const samples = [
+    ['below_minute', '59999', '00:59.99'], ['minute', '60000', '00:01:00'],
+    ['training', '273900', '00:04:33'], ['hour', '3600000', '01:00:00'],
+    ['day', '86400000', '1d 00:00:00'], ['long_run', '90061000', '1d 01:01:01'],
+    ['days', '172800000', '2d 00:00:00'],
+  ] as const
+  const source = samples.map(([id]) => `notebook.progress("${id}", 5, 10, "${id}", false)`).join('\n') + '\n42\n'
+  const { project } = await book(page, source)
+  try {
+    const result = await run(page, project.id)
+    expect(result.state).toBe('succeeded')
+    await page.route(`**/execution/runs/${result.id}`, async route => {
+      const response = await route.fetch(), body = await response.json()
+      for (const cell of body.run.cells) for (const item of cell.progress) {
+        item.elapsed_ms = samples.find(([id]) => id === item.id)![1]
+      }
+      await route.fulfill({ response, json: body })
+    })
+    await page.reload()
+    for (const [id, , expected] of samples) {
+      const progress = page.locator(`[data-testid="runtime-progress"][data-channel="${id}"]`)
+      await expect(progress.locator('.runtime-counts > span').last()).toHaveText(expected)
+      await expect(progress.getByRole('progressbar')).toHaveAttribute('value', '5')
+    }
+    await page.setViewportSize({ width: 320, height: 900 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   } finally { await release(page, project.id) }
 })
 
@@ -521,8 +555,8 @@ test('authored cell displays bind exact values and named outputs without automat
     await page.getByRole('button', { name: 'Expand source for cell 1' }).click()
     await save(page, 'missing_name()\n')
     expect((await run(page, project.id)).state).toBe('failed')
-    await expect(component('exact')).toContainText(/Previous value|Unavailable/)
-    await expect(component('table')).toContainText('Previous data')
+    await expect(component('exact')).toContainText('Previous run · saved outputs')
+    await expect(component('table')).toContainText('Previous run · saved outputs')
     await page.locator('.run-history > summary').click()
     await page.getByRole('button', { name: `View run ${result.id}`, exact: true }).click()
     await expect(component('exact').getByRole('status')).toHaveText('9223372036854775807')
@@ -558,6 +592,7 @@ test('authored display settings edit an inert draft and preserve extension field
     await dialog.getByLabel('Table ID', { exact: true }).fill('measurements')
     await dialog.getByRole('button', { name: 'Add Image', exact: true }).click()
     await dialog.getByLabel('Image sizing', { exact: true }).selectOption('auto-height')
+    await dialog.getByLabel('Max image height', { exact: true }).fill('128')
     await dialog.getByLabel('Allow image save', { exact: true }).uncheck()
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
@@ -582,6 +617,7 @@ test('authored display settings edit an inert draft and preserve extension field
     expect(ui.post[0].p1.target).toBe(1e20)
     expect(ui.post[1].p1.series[0].id).toBe('loss'); expect(ui.post[2].table_id).toBe('measurements')
     expect(ui.post[3].image_mode).toBe('auto-height'); expect(ui.post[3].image_allow_save).toBe(false)
+    expect(ui.post[3].image_max_height).toBe(128)
     expect((await (await request(page, execution(project.id))).json()).runs).toEqual([])
     await page.getByRole('button', { name: 'Run cell 1', exact: true }).click()
     await expect(page.getByLabel('Value value', { exact: true })).toHaveText('42 samples')
