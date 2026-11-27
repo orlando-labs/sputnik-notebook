@@ -178,8 +178,13 @@ private enum ImageTests {
                 let rendered = NSBitmapImageRep(data: try snapshotBytes(view))!
                 var left = rendered.pixelsWide, right = -1, top = rendered.pixelsHigh, bottom = -1
                 for y in 0..<rendered.pixelsHigh { for x in 0..<rendered.pixelsWide {
-                    if let color = rendered.colorAt(x: x, y: y),
-                       color.redComponent > 0.95, color.greenComponent < 0.05, color.blueComponent < 0.05 {
+                    // AppKit snapshots carry the monitor's ICC profile, which
+                    // can alter the marker's components. Identify dominant red
+                    // in a common color space while measuring the same bounds.
+                    if let color = rendered.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                       color.redComponent > 0.7,
+                       color.greenComponent < color.redComponent * 0.5,
+                       color.blueComponent < color.redComponent * 0.5 {
                         left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
                     }
                 } }
