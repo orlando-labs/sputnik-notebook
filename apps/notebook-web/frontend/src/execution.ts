@@ -87,6 +87,7 @@ export function useExecution(accountId: string, project: () => Project, document
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> | null = null
+  let refreshAgain = false
   let heartbeatRuns: string | undefined
   const readController = new AbortController()
   const runs = computed(() => registry.value?.runs || [])
@@ -269,9 +270,21 @@ export function useExecution(accountId: string, project: () => Project, document
   }
   function refresh(poll = false): Promise<void> {
     if (disposed || !document.value) return Promise.resolve()
-    if (refreshing) return refreshing
+    if (refreshing) {
+      // A save or navigation can finish while an earlier registry read is in
+      // flight. Read the accepted revision afterward before idle heartbeats
+      // resume skipping unchanged run registries.
+      if (!poll) refreshAgain = true
+      return refreshing
+    }
     clearTimeout(timer)
-    refreshing = refreshOnce(poll).finally(() => { refreshing = null; schedule() })
+    refreshing = (async () => {
+      do {
+        refreshAgain = false
+        await refreshOnce(poll)
+        poll = false
+      } while (refreshAgain && !disposed && !accessLost.value && document.value)
+    })().finally(() => { refreshing = null; schedule() })
     return refreshing
   }
   async function send(command: Command) {

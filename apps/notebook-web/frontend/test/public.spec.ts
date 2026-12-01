@@ -76,6 +76,32 @@ test('guest opens the full book inertly, adds a sheet, edits, runs and exports i
   await close(page)
 })
 
+test('saving while a registry read is pending enables the accepted revision', async ({ page }) => {
+  await open(page)
+  let releaseRead!: () => void, readReady!: () => void
+  const held = new Promise<void>(resolve => { releaseRead = resolve })
+  const ready = new Promise<void>(resolve => { readReady = resolve })
+  let intercepted = false
+  await page.route('**/api/projects/guest_*/execution', async route => {
+    if (route.request().method() !== 'GET' || intercepted) return route.continue()
+    intercepted = true
+    const response = await route.fetch()
+    readReady()
+    await held
+    await route.fulfill({ response })
+  })
+  try {
+    await workspace(page).getByRole('button', { name: 'New sheet', exact: true }).click()
+    await ready
+    await edit(page, '6 * 7\n')
+    releaseRead()
+    await expect(runAll(page)).toBeEnabled()
+    await runAll(page).click()
+    await expect(workspace(page).getByLabel('Cell result', { exact: true })).toHaveText('42', { timeout: 15000 })
+    await close(page)
+  } finally { releaseRead() }
+})
+
 test('the editor preserves and executes Sputnik 1.1 indexing on the worker', async ({ page }) => {
   await open(page)
   const program = await readFile(new URL('../../test/language_1_1.s', import.meta.url), 'utf8')
