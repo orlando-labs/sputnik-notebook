@@ -139,6 +139,7 @@ void merge(Session &session, const Presentation &result, std::uint64_t revision,
     if (cell.id != value.id || value.source_revision != revision)
       throw ProtocolError("stale worker cell revision");
     cell.dirty = value.dirty; cell.ok = value.ok;
+    cell.config_requires_run = value.config_requires_run;
     cell.exports = sputnik::runtime::NotebookExports(value.exports.begin(), value.exports.end());
     cell.evaluations = value.evaluations;
     cell.import_reads = value.import_reads;

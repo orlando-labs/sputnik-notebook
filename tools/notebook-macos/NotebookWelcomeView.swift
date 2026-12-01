@@ -1,6 +1,51 @@
 import AppKit
 import SwiftUI
 
+/// Native indeterminate animation: the file/decoder APIs do not expose a byte
+/// total, and the spinner can keep animating during the final AppKit handoff.
+struct NotebookOpeningSpinner: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSProgressIndicator {
+        let view = NSProgressIndicator()
+        view.style = .spinning
+        view.isIndeterminate = true
+        view.usesThreadedAnimation = true
+        view.setAccessibilityLabel("Loading notebook")
+        view.startAnimation(nil)
+        return view
+    }
+    func updateNSView(_ view: NSProgressIndicator, context: Context) { view.startAnimation(nil) }
+    static func dismantleNSView(_ view: NSProgressIndicator, coordinator: ()) { view.stopAnimation(nil) }
+}
+
+struct NotebookOpeningView: View {
+    let opening: NotebookOpeningState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 14) {
+                NotebookOpeningSpinner().frame(width: 26, height: 26)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(opening.creating ? "Creating “\(opening.name)”…" : "Opening “\(opening.name)”…")
+                        .font(.system(size: 17, weight: .semibold)).lineLimit(2)
+                    Text(opening.stage.title).font(.system(size: 13))
+                        .accessibilityIdentifier("notebook-opening-stage")
+                }
+            }
+            Text(opening.stage.detail).font(.system(size: 12))
+                .foregroundStyle(NotebookPalette.muted)
+            TimelineView(.periodic(from: opening.started, by: 1)) { context in
+                Text("\(max(0, Int(context.date.timeIntervalSince(opening.started)))) s elapsed")
+                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(NotebookPalette.muted)
+            }
+        }
+        .padding(26).frame(width: 440, alignment: .leading)
+        .background(NotebookPalette.card, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(NotebookPalette.rule))
+        .shadow(color: .black.opacity(0.12), radius: 24, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("notebook-opening")
+    }
+}
+
 struct NotebookWelcomeView: View {
     @ObservedObject var library: NotebookLibrary
     let newProject: () -> Void

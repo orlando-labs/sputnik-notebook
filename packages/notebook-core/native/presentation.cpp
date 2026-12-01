@@ -11,7 +11,8 @@
 
 namespace sputnik::notebook::worker {
 namespace {
-constexpr const char *schema = "sputnik.notebook.presentation.v19";
+constexpr const char *schema = "sputnik.notebook.presentation.v20";
+constexpr const char *shadow_schema = "sputnik.notebook.presentation.v19";
 constexpr const char *export_schema = "sputnik.notebook.presentation.v18";
 constexpr const char *module_schema = "sputnik.notebook.presentation.v17";
 constexpr const char *preparation_schema = "sputnik.notebook.presentation.v16";
@@ -202,7 +203,7 @@ template<class A, class T> void cell(A &a, T &v) {
   for (const auto &series : v.images) for (const auto &image : series.images) display_bytes += image.storage_bytes();
   if (display_bytes > 64U * 1024U * 1024U) throw ProtocolError("oversized notebook figure");
 }
-template<class A, class T> void presentation(A &a, T &v, unsigned version = 19) {
+template<class A, class T> void presentation(A &a, T &v, unsigned version = 20) {
   a.number(v.cancelled); a.str(v.status); a.str(v.environment_error); a.number(v.environment_stale);
   a.items(v.environment_output, [](auto &a, auto &v) { text_event(a, v); });
   std::set<std::uint64_t> failure_ids;
@@ -333,6 +334,7 @@ template<class A, class T> void presentation(A &a, T &v, unsigned version = 19) 
     for (auto &series : entry.images)
       for (auto &image : series.images) a.number(image.shadow);
   }
+  if (version >= 20) for (auto &entry : v.cells) a.number(entry.config_requires_run);
   std::size_t chart_points = 0;
   for (const auto &entry : v.cells)
     {
@@ -423,6 +425,7 @@ Presentation presentation_from_session(const Session &session,
     const auto revision = source_revisions.find(cell.id);
     if (revision != source_revisions.end()) v.source_revision = revision->second;
     v.dirty = cell.dirty; v.ok = cell.ok; v.result = cell.result; v.error = cell.error;
+    v.config_requires_run = cell.config_requires_run;
     v.evaluations = cell.evaluations;
     v.import_reads = cell.import_reads;
     if (!cancelled && v.ok && !v.dirty) v.exports.assign(cell.exports.begin(), cell.exports.end());
@@ -450,8 +453,8 @@ Presentation decode_presentation(const std::string &bytes) {
   if (bytes.size() > kMaxPresentationBytes) throw ProtocolError("oversized presentation");
   Reader reader{bytes};
   std::string version; reader.str(version);
-  if (version != schema && version != export_schema && version != module_schema && version != preparation_schema && version != telemetry_schema && version != media_schema && version != audio_previous_schema && version != execution_schema && version != previous_schema) throw ProtocolError("unsupported presentation schema");
-  Presentation result; presentation(reader, result, version == schema ? 19 : version == export_schema ? 18 : version == module_schema ? 17 : version == preparation_schema ? 16 : version == telemetry_schema ? 15 : version == media_schema ? 14 : version == audio_previous_schema ? 13 : version == execution_schema ? 12 : 11);
+  if (version != schema && version != shadow_schema && version != export_schema && version != module_schema && version != preparation_schema && version != telemetry_schema && version != media_schema && version != audio_previous_schema && version != execution_schema && version != previous_schema) throw ProtocolError("unsupported presentation schema");
+  Presentation result; presentation(reader, result, version == schema ? 20 : version == shadow_schema ? 19 : version == export_schema ? 18 : version == module_schema ? 17 : version == preparation_schema ? 16 : version == telemetry_schema ? 15 : version == media_schema ? 14 : version == audio_previous_schema ? 13 : version == execution_schema ? 12 : 11);
   if (reader.offset != bytes.size()) throw ProtocolError("trailing presentation bytes");
   return result;
 }
@@ -476,7 +479,7 @@ std::optional<Presentation> PresentationAssembler::accept(const Message &message
       throw ProtocolError("stale presentation identity");
     if (message.kind == (live_ ? Kind::LiveBegin : Kind::SnapshotBegin)) {
       if (state_ != State::Empty || message.fields.size() != 2 ||
-          (message.fields[0] != schema && message.fields[0] != export_schema && message.fields[0] != module_schema && message.fields[0] != preparation_schema && message.fields[0] != telemetry_schema && message.fields[0] != media_schema && message.fields[0] != audio_previous_schema && message.fields[0] != execution_schema && message.fields[0] != previous_schema))
+          (message.fields[0] != schema && message.fields[0] != shadow_schema && message.fields[0] != export_schema && message.fields[0] != module_schema && message.fields[0] != preparation_schema && message.fields[0] != telemetry_schema && message.fields[0] != media_schema && message.fields[0] != audio_previous_schema && message.fields[0] != execution_schema && message.fields[0] != previous_schema))
         throw ProtocolError("invalid presentation begin");
       expected_ = size_field(message.fields[1]);
       schema_ = message.fields[0];

@@ -54,9 +54,29 @@ struct NotebookLiveChartSurface: ViewModifier {
     let shadow: Bool
     func body(content: Content) -> some View {
         content
-            .background(Color(nsColor: PlotCommand.color(appearance.background) ?? .white), in: RoundedRectangle(cornerRadius: 8))
+            .background(NotebookChartPaper(appearance: appearance))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .modifier(NotebookFigureShadow(enabled: shadow))
+    }
+}
+
+private struct NotebookChartPaper: NSViewRepresentable {
+    let appearance: NotebookLiveChartAppearance
+    func makeNSView(context: Context) -> NotebookChartPaperView {
+        let view = NotebookChartPaperView(); view.needsDisplay = true; return view
+    }
+    func updateNSView(_ view: NotebookChartPaperView, context: Context) {
+        if view.chartAppearance != appearance {
+            view.chartAppearance = appearance; view.needsDisplay = true
+        }
+    }
+}
+private final class NotebookChartPaperView: NSView {
+    var chartAppearance: NotebookLiveChartAppearance = .plain
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        NotebookPlotScene.drawBackground(background: chartAppearance.background, paper: chartAppearance.paper, size: bounds.size)
     }
 }
 
@@ -64,6 +84,7 @@ struct NotebookLiveChartStyle: Equatable {
     var title: String, xLabel: String, yLabel: String, stroke: String
     var yMin: Double? = nil, yMax: Double? = nil
     var xMin: Double? = nil, xMax: Double? = nil
+    var xStep: Double? = nil, yStep: Double? = nil
     var appearance: NotebookLiveChartAppearance = .plain
 
     func applying(_ limits: PlotAxisLimits?) -> Self {
@@ -78,10 +99,12 @@ struct NotebookLiveChartStyle: Equatable {
 /// Resolve the plot package's scene vocabulary at the actual card size.
 /// Font sizes and line widths remain UI points; no fixed-size canvas is scaled.
 enum NotebookLiveChartScene {
+    static let minimumPadding = 56.0
     static func make(chart: NotebookLiveChart, style: NotebookLiveChartStyle,
                      size: CGSize, maximumPoints: Int? = nil,
                      viewport: PlotViewport? = nil) -> NotebookPlotScene? {
-        guard let first = chart.points.first, size.width > 144, size.height > 144 else { return nil }
+        guard let first = chart.points.first, size.width > 144, size.height > 144,
+              PlotTickSteps(x_step: style.xStep, y_step: style.yStep).valid else { return nil }
         var bounds = [first.x, first.y, first.x, first.y]
         var integralX = true
         for point in chart.points {
@@ -124,8 +147,9 @@ enum NotebookLiveChartScene {
         }
         guard PlotViewport(bounds) != nil else { return nil }
         let paper = style.appearance.paper
-        let titleFont = paper == nil ? NotebookPlotTypography.title : NotebookPlotTypography.font(ofSize: 11 * 1.625, weight: .semibold)
-        let axisFont = paper == nil ? NotebookPlotTypography.axis : NotebookPlotTypography.font(ofSize: 11 * 1.125)
+        let styled = paper != nil || style.xStep != nil || style.yStep != nil
+        let titleFont = styled ? NotebookPlotTypography.font(ofSize: 11 * 1.625, weight: .semibold) : NotebookPlotTypography.title
+        let axisFont = styled ? NotebookPlotTypography.font(ofSize: 11 * 1.125) : NotebookPlotTypography.axis
         let title = fitted(style.title, width: size.width - 80, font: titleFont)
         let tickAttributes: [NSAttributedString.Key: Any] = [.font: NotebookPlotTypography.tick]
         let tickLow = viewport?.yMin ?? bounds[1], tickHigh = viewport?.yMax ?? bounds[3]
@@ -134,7 +158,7 @@ enum NotebookLiveChartScene {
             let text = NotebookPlotScene.tick(value, span: tickHigh - tickLow)
             return Double((text as NSString).size(withAttributes: tickAttributes).width)
         }.max() ?? 0
-        let padding = max(56, widestTick + 16)
+        let padding = max(minimumPadding, widestTick + 16)
         let frame = CGRect(x: padding, y: padding + (title.isEmpty ? 0 : 24),
                            width: size.width - 2 * padding,
                            height: size.height - 2 * padding - (title.isEmpty ? 0 : 24))
@@ -147,14 +171,14 @@ enum NotebookLiveChartScene {
             ? PlotCommand(point: points[0], color: style.stroke, radius: 3)
             : PlotCommand(line: points, stroke: style.stroke, width: 2)
         return NotebookPlotScene(
-            version: paper == nil ? 1 : 2, bounds: bounds, frame: [frame.minX, frame.minY, frame.width, frame.height],
+            version: styled ? 2 : 1, bounds: bounds, frame: [frame.minX, frame.minY, frame.width, frame.height],
             padding: padding, color_scale: false, aspect_equal: false, y_down: false,
             axes: true, background: style.appearance.background, title: title,
             x_label: fitted(style.xLabel, width: frame.width, font: axisFont),
             y_label: fitted(style.yLabel, width: frame.width, font: axisFont),
             layers: [PlotSceneLayer(kind: points.count == 1 ? "points" : "line", commands: [command])],
-            decorations: [], typography: paper == nil ? nil : PlotTypography(size: 11, color: "#334155"),
-            ticks: paper == nil ? nil : PlotTickSteps(x_step: nil, y_step: nil), paper: paper)
+            decorations: [], typography: styled ? PlotTypography(size: 11, color: "#334155") : nil,
+            ticks: styled ? PlotTickSteps(x_step: style.xStep, y_step: style.yStep) : nil, paper: paper)
     }
 
     private static func fitted(_ text: String, width: Double, font: NSFont) -> String {
@@ -313,6 +337,7 @@ struct NotebookLiveChartView: View, Equatable {
     let xLabel: String, yLabel: String, stroke: String
     var yMin: Double? = nil, yMax: Double? = nil
     var xMin: Double? = nil, xMax: Double? = nil
+    var xStep: Double? = nil, yStep: Double? = nil
     var running = false
     var cellHeight: Double? = nil
     var appearance: NotebookLiveChartAppearance = .plain
@@ -326,7 +351,8 @@ struct NotebookLiveChartView: View, Equatable {
     @State private var exportError: String?
     private var style: NotebookLiveChartStyle {
         NotebookLiveChartStyle(title: title, xLabel: xLabel, yLabel: yLabel,
-                               stroke: stroke, yMin: yMin, yMax: yMax, xMin: xMin, xMax: xMax, appearance: appearance)
+                               stroke: stroke, yMin: yMin, yMax: yMax, xMin: xMin, xMax: xMax,
+                               xStep: xStep, yStep: yStep, appearance: appearance)
             .applying(axisLimits)
     }
 

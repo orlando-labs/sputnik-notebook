@@ -136,7 +136,9 @@ struct NotebookConfigEditorSheet: View {
                     Text(error).font(.caption).foregroundStyle(NotebookPalette.error).textSelection(.enabled)
                         .accessibilityIdentifier("config-error")
                 } else {
-                    Text("Changes stay in this editor until you choose \(applyTitle).")
+                    Text(applyTitle == "Apply"
+                         ? "Apply accepts this config and marks dependent cells stale. Use Run to recalculate."
+                         : "Changes stay in this editor until you choose \(applyTitle).")
                         .font(.caption).foregroundStyle(NotebookPalette.muted)
                 }
             }.frame(height: 30, alignment: .topLeading)

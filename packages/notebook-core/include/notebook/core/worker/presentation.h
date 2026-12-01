@@ -18,6 +18,8 @@ struct CellPresentation {
   CellId id = 0;
   std::uint64_t source_revision = 0;
   bool dirty = true, ok = false;
+  // A stale Config Editor consumer requires its own explicit Run.
+  bool config_requires_run = false;
   std::string result, error;
   ResultFormat result_format;
   std::vector<LocalView> locals;

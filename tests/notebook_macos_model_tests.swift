@@ -26,6 +26,48 @@ private struct NotebookModelRegressionTests {
         do {
             try FileManager.default.createDirectory(at: root,
                                                    withIntermediateDirectories: false)
+            if let index = CommandLine.arguments.firstIndex(of: "--opening-benchmark"),
+               CommandLine.arguments.count > index + 1 {
+                let url = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+                var stages: [String] = []
+                let observation = model.$opening.sink { value in
+                    if let value, stages.last != value.stage.rawValue { stages.append(value.stage.rawValue) }
+                }
+                let opened = await open(model, url: url)
+                observation.cancel()
+                try require(opened && !model.busy && model.opening == nil, model.error ?? "open benchmark notebook")
+                if let metrics = model.lastOpenMetrics {
+                    print(String(decoding: try JSONEncoder().encode(metrics), as: UTF8.self))
+                    print(String(format: "Opening total: %.3f ms; stages: %@", metrics.totalMilliseconds, stages.joined(separator: " -> ")))
+                }
+                await shutdown(model)
+                return
+            }
+            if CommandLine.arguments.contains("--opening") {
+                try await testOpeningLifecycle(root: root)
+                print("PASS notebook opening: immediate activity, real stages, metrics, duplicate protection and failure cleanup")
+                return
+            }
+            if let index = CommandLine.arguments.firstIndex(of: "--navigation-benchmark"),
+               CommandLine.arguments.count > index + 1 {
+                let url = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+                let opened = await open(model, url: url)
+                try require(opened, "open benchmark notebook: \(model.error ?? "")")
+                let tabs = model.snapshot!.tabs.filter { $0.kind == "sheet" }
+                try require(tabs.count > 1, "benchmark needs two sheets")
+                var snapshots = 0
+                let observation = model.$snapshot.dropFirst().sink { _ in snapshots += 1 }
+                let start = ProcessInfo.processInfo.systemUptime
+                for index in 0..<100 { model.selectTab(tabs[index % tabs.count]) }
+                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                try await Task.sleep(nanoseconds: 250_000_000)
+                try require(snapshots == 0 && !model.busy && model.error == nil,
+                            "real-book navigation must not request snapshots or enter busy")
+                observation.cancel()
+                print(String(format: "100 selections across %d sheets: %.3f ms total (%.4f ms each); snapshots: %d", tabs.count, elapsed, elapsed / 100, snapshots))
+                await shutdown(model)
+                return
+            }
             if CommandLine.arguments.contains("--remote-saved-results") {
                 try await testRemoteSavedResults(root: root)
                 print("PASS Swift remote saved results: reset, reopen, rich channels, source edits and failure")
@@ -42,6 +84,13 @@ private struct NotebookModelRegressionTests {
                 print("PASS carousel navigation: no global busy, immediate selection, rapid clicks, drafts and queued commands")
                 return
             }
+            if CommandLine.arguments.contains("--responsiveness") {
+                try testFigurePanels()
+                try await testLocalNavigation(url: root.appendingPathComponent("local-navigation.sputnikbook"))
+                try await testExecutionNavigation(url: root.appendingPathComponent("live-navigation.sputnikbook"))
+                print("PASS responsiveness: local navigation, drafts, saved selection, scoped live updates and preview reuse")
+                return
+            }
             try writeProject(first, title: "Model Test", cellIDs: ["101", "102"])
             try writeProject(second, title: "Second Project", cellIDs: ["901"])
 
@@ -51,6 +100,7 @@ private struct NotebookModelRegressionTests {
             try testProgressSourceSelection()
             try testFigurePanels()
             try testNumericChartSampling()
+            try await testOpeningLifecycle(root: root)
             try await testNumberedStructures(model, url: root.appendingPathComponent("numbered.sputnikbook"))
             try await testSidebarReordering(model, url: root.appendingPathComponent("sidebar.sputnikbook"))
             try await testBookFiles(model, root: root)
@@ -64,6 +114,7 @@ private struct NotebookModelRegressionTests {
                                                                  second: second)
             try await testIsolatedWorker(url: root.appendingPathComponent("isolated.sputnikbook"))
             try await testExecutionNavigation(url: root.appendingPathComponent("navigation.sputnikbook"))
+            try await testLocalNavigation(url: root.appendingPathComponent("local-navigation.sputnikbook"))
             try await testExecutionErrorReset(root: root)
             try await testRetainedResults(root: root)
             try await testStopwatch(root: root)
@@ -785,6 +836,99 @@ private struct NotebookModelRegressionTests {
     }
 
     @MainActor
+    private static func testOpeningLifecycle(root: URL) async throws {
+        let model = NotebookModel()
+        let url = root.appendingPathComponent("opening.sputnikbook")
+        var stages: [NotebookOpeningStage] = []
+        let observation = model.$opening.sink { value in
+            if let value, stages.last != value.stage { stages.append(value.stage) }
+        }
+        defer { observation.cancel() }
+        var finished: Bool?
+        model.open(url: url, create: true) { finished = $0 }
+        try require(model.busy && model.opening?.stage == .reading &&
+                    model.opening?.name == "opening" && model.opening?.creating == true,
+                    "opening activity appears synchronously before reading a notebook")
+        let identity = model.opening?.id
+        var duplicate: Bool?
+        model.open(url: root.appendingPathComponent("ignored.sputnikbook")) { duplicate = $0 }
+        try require(duplicate == false && model.opening?.id == identity,
+                    "a second open cannot replace the active opening status")
+        for _ in 0..<500 where finished == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(finished == true && !model.busy && model.opening == nil,
+                    "successful open clears the loading state before completion")
+        try require(stages == NotebookOpeningStage.allCases,
+                    "progress follows actual file, snapshot, decoding and workspace work: \(stages)")
+        try require((model.lastOpenMetrics?.snapshotBytes ?? 0) > 0 &&
+                    Set(model.lastOpenMetrics?.milliseconds.keys.map { $0 } ?? []) == Set(NotebookOpeningStage.allCases.map(\.rawValue)),
+                    "opening diagnostics measure every real phase and transferred bytes")
+        let old = model.activeTab!, cell = old.cells[0]
+        model.editSource("answer = 42\n", cell: cell, tab: old)
+        stages = []; finished = nil
+        model.open(url: root.appendingPathComponent("missing.sputnikbook")) { finished = $0 }
+        try require(model.opening != nil && model.busy, "replacement open also shows activity")
+        for _ in 0..<500 where finished == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(finished == false && !model.busy && model.opening == nil && model.error != nil,
+                    "failed opening clears its spinner and reports the error")
+        try require(stages == [.reading] && model.activeTab?.id == old.id &&
+                    model.source(for: cell, in: old) == "answer = 42\n" && model.hasUnsavedChanges,
+                    "a failed replacement keeps the old notebook and its drafts without claiming to load results")
+        await shutdown(model)
+    }
+
+    @MainActor
+    private static func testLocalNavigation(url: URL) async throws {
+        let model = NotebookModel()
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        let sheets: [[String: Any]] = (0..<32).map { index in
+            ["id": "page_\(index)", "title": "Page \(index)", "cells": [
+                ["id": String(index + 1), "kind": "code", "mode": "manual", "source": "value = \(index)\n"]
+            ]]
+        }
+        let manifest: [String: Any] = ["format": "sputnik-notebook", "version": 2,
+            "title": "Local navigation", "active_sheet": "page_0", "sheets": sheets,
+            "modules": [], "auto_imports": [], "inputs": [], "boards": []]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: url.appendingPathComponent("project.json"))
+        do {
+            let opened = await open(model, url: url)
+            try require(opened, "open local navigation fixture: \(model.error ?? "unknown error")")
+            let tabs = model.snapshot!.tabs, first = tabs[0], cell = first.cells[0]
+            model.editSource("value = 42\n", cell: cell, tab: first)
+            var snapshots = 0, completions = 0
+            let observation = model.$snapshot.dropFirst().sink { _ in snapshots += 1 }
+            defer { observation.cancel() }
+            let start = ProcessInfo.processInfo.systemUptime
+            for tab in tabs {
+                model.selectTab(tab) { completions += 1 }
+                try require(model.activeTab?.id == tab.id && !model.busy,
+                            "idle navigation selects locally without a busy interval")
+            }
+            let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            try require(completions == tabs.count && snapshots == 0,
+                        "all selections complete synchronously without a full snapshot")
+            try await Task.sleep(nanoseconds: 150_000_000)
+            try require(snapshots == 0 && model.error == nil && model.hasUnsavedChanges &&
+                        model.source(for: cell, in: first) == "value = 42\n" &&
+                        model.snapshot!.tabs[0].cells[0].source == cell.source,
+                        "queued selections retain drafts without submitting or serializing them")
+            model.reportEditorError("Unsupported attachment", cell: cell, tab: first, document: model.documentIdentity)
+            let selected = model.activeTab?.id
+            model.selectTab(first)
+            try require(model.activeTab?.id == selected, "navigation protects an unencodable editor buffer")
+            model.reportEditorError(nil, cell: cell, tab: first, document: model.documentIdentity)
+            let saved = await perform(model, "save_all")
+            try require(saved && !model.hasUnsavedChanges, "the next real command submits and saves retained drafts")
+            let disk = try JSONSerialization.jsonObject(with: Data(contentsOf: url.appendingPathComponent("project.json"))) as! [String: Any]
+            let savedSheets = disk["sheets"] as! [[String: Any]]
+            try require(model.snapshot?.selected_tab == tabs.last?.id && model.activeTab?.id == tabs.last?.id,
+                        "Save All preserves selection in both the serial owner and the UI")
+            try require((savedSheets[0]["cells"] as! [[String: Any]])[0]["source"] as? String == "value = 42\n",
+                        "Save All persists the source draft retained across local navigation")
+            print(String(format: "32 local sheet selections: %.3f ms; navigation snapshots: 0", elapsed))
+            await shutdown(model)
+        } catch { await shutdown(model); throw error }
+    }
+
     private static func testExecutionNavigation(url: URL) async throws {
         let model = NotebookModel()
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -802,6 +946,19 @@ private struct NotebookModelRegressionTests {
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
             try require(model.executingCells[main.id] == "101" && model.canNavigate, "silent first cell is marked running")
+            for _ in 0..<100 where model.executionPhase != 2 { try await Task.sleep(nanoseconds: 5_000_000) }
+            var structuralUpdates = 0, liveUpdates = 0, chartUpdates = 0, imageUpdates = 0
+            let structuralObservation = model.objectWillChange.sink { structuralUpdates += 1 }
+            let liveObservation = model.liveUpdates(in: main, cell: main.cells[0]).objectWillChange.sink { liveUpdates += 1 }
+            let chartObservation = model.liveUpdates(in: main, kind: .charts).objectWillChange.sink { chartUpdates += 1 }
+            let imageObservation = model.liveUpdates(in: main, kind: .images).objectWillChange.sink { imageUpdates += 1 }
+            try await Task.sleep(nanoseconds: 250_000_000)
+            structuralObservation.cancel(); liveObservation.cancel()
+            chartObservation.cancel(); imageObservation.cancel()
+            try require(completion == nil && structuralUpdates == 0 && liveUpdates > 0,
+                        "live ticks reach the cell without invalidating the document/sidebar (structural=\(structuralUpdates), live=\(liveUpdates))")
+            try require(chartUpdates == 0 && imageUpdates == 0,
+                        "timing-only ticks do not invalidate charts or image galleries")
             model.selectTab(other)
             try require(model.activeTab?.id == other.id && model.busy, "sheet selection is immediate while the worker runs")
             model.editSource("44\n", cell: other.cells[0], tab: other)
@@ -1267,6 +1424,15 @@ private struct NotebookModelRegressionTests {
         let decoded = try JSONDecoder().decode(NotebookFigurePanel.self, from: json)
         try require(decoded.data == png && decoded.caption == "Тест 🦊" && decoded.image() != nil,
                     "figure JSON must retain original PNG bytes and Unicode captions")
+        let preview = decoded.image(), copied = decoded
+        try require(preview != nil && copied.image() === preview,
+                    "layout and panel copies reuse the decoded preview")
+        let smallPreview = decoded.image(maxPixelSize: 1)
+        try require(smallPreview !== preview && decoded.image(maxPixelSize: 1) === smallPreview,
+                    "preview cache separates decode sizes and reuses each size")
+        let replacement = NotebookFigurePanel(mime: "image/png", caption: "new", width: 2, height: 2, data: png)
+        try require(replacement.image() !== preview,
+                    "a replacement publication never reuses a different panel's preview identity")
         try require(decoded.image(maxPixelSize: 1)?.size == NSSize(width: 1, height: 1),
                     "gallery previews must respect their decode size budget")
         try require(NotebookFigurePanel.label(0) == "a)" && NotebookFigurePanel.label(25) == "z)" &&

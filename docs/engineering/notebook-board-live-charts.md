@@ -60,8 +60,22 @@ each range limit have persistent visible field labels in the designer; the
 viewer's axis editor also labels all four bounds. MNIST accuracy declares
 epochs 1–5 and 0–100%, and integral X data uses integer tick labels.
 
-Multi-series charts place their interactive legend below the canvas. Entries
-wrap into rows at the available card width; long names can wrap within an
+**X tick step** and **Y tick step** in Board Designer and the cell component
+editor save `x_step` / `y_step` in axis units. Each step is optional; clearing
+it restores automatic spacing. Steps must be finite, at least 1e-150 and below
+1e100. They apply to single- and multi-series charts, zoomed views, live updates
+and PNG exports. Every axis has at least two distinct numeric labels. Automatic
+graph-paper steps refine when rounding would leave fewer than two ticks. A
+coarse explicit step retains its spacing and adds boundary labels when needed;
+the graph-paper grid follows those labels. Fine steps are coarsened by powers
+of ten when zoomed far out to keep rendering bounded.
+
+Multi-series charts place their interactive legend inside the chart's paper
+surface, below the axes. Paper texture, rounded clipping and the optional
+shadow surround the canvas and legend together. Entries
+align with the plot frame's left and right margins and use the paper's bottom
+inset; the interactive view and PNG export share these margins. They
+wrap into rows at the available paper width; long names can wrap within an
 entry. Disabled entries remain available in the UI so they can be enabled again.
 The plot canvas keeps its height. Legend rows, captions and a compact history
 status increase the card and board row height; an authored live-chart row height
@@ -77,7 +91,7 @@ zooming and exported PNGs use the same appearance, including the legend backgrou
 **Chart shadow** in both editors saves the component's optional `shadow` flag
 (off by default). Single- and multi-series live charts use the same paper shadow
 as Figure, applied only to the plot surface, outside its clipping boundary.
-Legends, captions and axis controls do not cast the shadow; PNG export retains
+Captions and axis controls do not cast the shadow; PNG export retains
 the chart's original pixels without the display shadow.
 
 Multi-series PNG export appends a measured, wrapping legend below the plot.

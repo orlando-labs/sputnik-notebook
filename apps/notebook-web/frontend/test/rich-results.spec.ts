@@ -585,6 +585,11 @@ test('authored display settings edit an inert draft and preserve extension field
     await dialog.getByRole('button', { name: 'Update notebook draft' }).click()
     await expect(dialog.getByRole('alert')).toContainText('maximum must exceed')
     await dialog.getByLabel('Chart X maximum', { exact: true }).fill('10')
+    await dialog.getByLabel('Chart X tick step', { exact: true }).fill('0')
+    await dialog.getByRole('button', { name: 'Update notebook draft' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('invalid numeric setting')
+    await dialog.getByLabel('Chart X tick step', { exact: true }).fill('0.5')
+    await dialog.getByLabel('Chart Y tick step', { exact: true }).fill('0.05')
     await dialog.getByRole('button', { name: 'Add series', exact: true }).click()
     await dialog.getByLabel('Series 1 channel', { exact: true }).fill('loss')
     await dialog.getByLabel('Series 1 title', { exact: true }).fill('Loss')
@@ -616,6 +621,7 @@ test('authored display settings edit an inert draft and preserve extension field
     expect(ui.post[0].future_component).toEqual({ kept: true }); expect(ui.post[0].p1.future_setting).toEqual(['keep']); expect(ui.post[0].p1.unit).toBe('samples')
     expect(ui.post[0].p1.target).toBe(1e20)
     expect(ui.post[1].p1.series[0].id).toBe('loss'); expect(ui.post[2].table_id).toBe('measurements')
+    expect(ui.post[1].x_step).toBe(0.5); expect(ui.post[1].y_step).toBe(0.05)
     expect(ui.post[3].image_mode).toBe('auto-height'); expect(ui.post[3].image_allow_save).toBe(false)
     expect(ui.post[3].image_max_height).toBe(128)
     expect((await (await request(page, execution(project.id))).json()).runs).toEqual([])
@@ -628,16 +634,53 @@ test('authored display settings edit an inert draft and preserve extension field
 
 test('authored multi-series charts update live, toggle, export and reconnect without replay', async ({ page }) => {
   await login(page)
-  const cellUI = { inputs: [], pre: [], post: [{ id: 'combined', kind: 'live_chart', title: 'Training', x_label: 'Epoch', y_label: 'Value', x_min: 0, x_max: 2, y_min: 0, y_max: 10, p1: { future: true, series: [{ id: 'loss', title: 'Loss', stroke: '#86505f', future: 'keep' }, { id: 'accuracy', title: 'Accuracy', stroke: '#4c739e' }] } }] }
+  const cellUI = { inputs: [], pre: [], post: [{ id: 'combined', kind: 'live_chart', title: 'Training', x_label: 'Epoch', y_label: 'Value', x_min: 0, x_max: 2, y_min: 0, y_max: 10, p1: { future: true, series: [{ id: 'loss', title: 'Loss', stroke: '#86505f', future: 'keep' }, { id: 'accuracy', title: 'Accuracy', stroke: '#ff00cc' }] } }] }
   const { project } = await book(page, 'import task\nnotebook.chart_point("loss", 0, 9)\nnotebook.chart_point("accuracy", 0, 1)\ntask.sleep(3500)\nnotebook.chart_point("loss", 1, 4)\nnotebook.chart_point("accuracy", 1, 8)\ntask.sleep(2000)\n42\n', [], cellUI)
   try {
     await page.goto(`/projects/${project.id}`)
     await page.getByRole('button', { name: 'Run cell 1', exact: true }).click()
     const chart = page.getByTestId('authored-chart')
     await expect(chart.getByRole('img')).toBeVisible()
+    await expect(chart.locator('.plot-container .chart-series-legend button')).toHaveCount(2)
     await expect(page.getByTestId('runtime-chart')).toHaveCount(0)
     await chart.getByRole('button', { name: 'Toggle series Accuracy' }).click()
     await expect(chart.getByRole('button', { name: 'Toggle series Accuracy' })).toHaveAttribute('aria-pressed', 'false')
+    await page.setViewportSize({ width: 375, height: 900 })
+    expect(await chart.locator('.plot-container').evaluate(element => {
+      const paper = element.getBoundingClientRect()
+      return [...element.querySelectorAll('.chart-series-legend button')].every(button => {
+        const bounds = button.getBoundingClientRect()
+        return bounds.left >= paper.left && bounds.right <= paper.right && bounds.bottom <= paper.bottom
+      })
+    })).toBe(true)
+    expect(await chart.locator('.plot-container').evaluate(element => {
+      const legend = element.querySelector('.chart-series-legend')!, button = legend.querySelector('button')!
+      const paper = element.getBoundingClientRect(), item = button.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return Math.abs(item.left - paper.left - element.clientLeft - parseFloat(style.getPropertyValue('--chart-legend-leading'))) < 1 &&
+        parseFloat(getComputedStyle(legend).paddingBottom) === 56
+    })).toBe(true)
+    await expect.poll(() => chart.locator('canvas').evaluate(canvas => Math.abs(canvas.width / canvas.getBoundingClientRect().width - devicePixelRatio))).toBeLessThan(.02)
+    const canvasHeight = await chart.locator('canvas').evaluate(canvas => canvas.height)
+    const png = await downloadText(page, 'Save PNG…')
+    const colors = await page.evaluate(async ({ encoded, canvasHeight }) => {
+      const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height
+      const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0); image.close()
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      let hidden = 0, legend = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!]
+        if (r > 230 && g < 30 && b > 180 && b < 240) hidden++
+        if (i / 4 >= canvas.width * canvasHeight && r === 134 && g === 80 && b === 95) legend++
+      }
+      return { hidden, legend, height: canvas.height }
+    }, { encoded: png.bytes.toString('base64'), canvasHeight })
+    expect(colors.height).toBeGreaterThan(canvasHeight)
+    expect(colors.hidden).toBe(0)
+    expect(colors.legend).toBeGreaterThan(10)
+    await chart.screenshot({ path: '../build/live-chart-legend-inside-web.png' })
     await chart.getByRole('button', { name: 'Zoom in', exact: true }).click()
     const viewport = await chart.getByRole('img').getAttribute('data-viewport')
     await expect(chart).toContainText('Loss: 2 retained / 2 total samples')
@@ -653,6 +696,9 @@ test('authored multi-series charts update live, toggle, export and reconnect wit
     await chart.getByRole('button', { name: 'Toggle series Loss' }).click()
     await chart.getByRole('button', { name: 'Toggle series Accuracy' }).click()
     await expect(chart).toContainText('All series hidden')
+    await expect(chart.locator('.plot-container .chart-series-legend button')).toHaveCount(2)
+    await chart.getByRole('button', { name: 'Toggle series Accuracy' }).click()
+    await expect(chart.getByRole('img')).toBeVisible()
     expect(posts).toEqual([])
     expect((await (await request(page, execution(project.id))).json()).runs).toHaveLength(1)
   } finally { await release(page, project.id) }

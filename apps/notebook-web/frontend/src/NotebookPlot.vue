@@ -4,13 +4,19 @@ import { dataPoint, drawPlot, parseScene, plotFrame, legendLayout, tick, validVi
 import { download, type Figure } from './rich'
 import NotebookImages from './NotebookImages.vue'
 
-const props = withDefaults(defineProps<{ figure: Figure; live?: boolean; shadow?: boolean }>(), { shadow: undefined })
+const props = withDefaults(defineProps<{ figure: Figure; live?: boolean; shadow?: boolean; exportLegend?: { name: string; color: string }[] }>(), { shadow: undefined })
 const canvas = ref<HTMLCanvasElement | null>(null)
 const container = ref<HTMLElement | null>(null)
 const scene = computed(() => parseScene(props.figure.plot_scene || '', props.figure.width, props.figure.height))
 const view = ref<Viewport>([0, 0, 1, 1])
 const width = ref(640)
-const height = computed(() => Math.max(scene.value ? 2 * scene.value.padding + (scene.value.title ? 24 : 0) + legendLayout(scene.value, width.value).height + 120 : 180, Math.min(520, Math.round(width.value * props.figure.height / props.figure.width))))
+const height = computed(() => Math.max(scene.value ? 2 * scene.value.padding + (scene.value.title ? 24 : 0) + legendLayout(scene.value, width.value, view.value).height + 120 : 180, Math.min(520, Math.round(width.value * props.figure.height / props.figure.width))))
+const legendStyle = computed(() => {
+  const value = scene.value
+  if (!value) return {}
+  const f = plotFrame(value, view.value, width.value, height.value)
+  return { '--chart-legend-leading': `${f.x}px`, '--chart-legend-trailing': `${width.value - f.x - f.width}px`, '--chart-legend-bottom': `${value.padding}px` }
+})
 const drag = ref<{ start: Point; end: Point; view: Viewport; pan: boolean; pointer: number } | null>(null)
 const message = ref('')
 let observer: ResizeObserver | undefined
@@ -98,9 +104,22 @@ function wheel(event: WheelEvent) {
   zoom(event.deltaY > 0 ? 1.15 : 1 / 1.15, [(event.clientX - rect.left) / rect.width * width.value, (event.clientY - rect.top) / rect.height * height.value])
 }
 function save() {
-  const element = canvas.value
-  if (!element) return
-  paint()
+  let element = canvas.value
+  const value = scene.value
+  if (!element || !value) return
+  if (props.exportLegend?.length) {
+    // Freeze the current visible series and legend in the same PNG. The
+    // extra paper band leaves the selected data viewport and canvas intact.
+    const exported = { ...value, legend: props.exportLegend }
+    const h = height.value + legendLayout(exported, width.value, view.value).height - legendLayout(value, width.value, view.value).height
+    const scale = Math.min(2, window.devicePixelRatio || 1, 8192 / width.value, 8192 / h, Math.sqrt(16_000_000 / (width.value * h)))
+    element = document.createElement('canvas')
+    element.width = Math.round(width.value * scale); element.height = Math.round(h * scale)
+    const ctx = element.getContext('2d')
+    if (!ctx) { message.value = 'Plot export unavailable.'; return }
+    ctx.scale(scale, scale)
+    drawPlot(ctx, exported, view.value, width.value, h)
+  } else paint()
   element.toBlob(blob => { if (blob) download(blob, 'plot.png'); else message.value = 'Plot export unavailable.' }, 'image/png')
 }
 onMounted(() => {
@@ -120,7 +139,7 @@ onUnmounted(() => { observer?.disconnect(); cancelAnimationFrame(frame); canvas.
 <template>
   <section v-if="scene" class="rich-plot" aria-label="Plot result" data-testid="rich-plot">
     <h3 v-if="figure.caption" class="figure-caption">{{ figure.caption }}</h3>
-    <div ref="container" class="plot-container" :class="{ 'figure-shadow': shadow ?? figure.shadow }"><canvas ref="canvas" class="plot-canvas" tabindex="0" role="img" :aria-label="scene.title || figure.caption || 'Notebook plot'" :data-viewport="JSON.stringify(view)" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @lostpointercapture="drag = null" @keydown="key">{{ scene.title || figure.caption }}</canvas></div>
+    <div ref="container" class="plot-container" :class="{ 'figure-shadow': shadow ?? figure.shadow }" :style="legendStyle"><canvas ref="canvas" class="plot-canvas" tabindex="0" role="img" :aria-label="scene.title || figure.caption || 'Notebook plot'" :data-viewport="JSON.stringify(view)" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @lostpointercapture="drag = null" @keydown="key">{{ scene.title || figure.caption }}</canvas><slot name="legend" /></div>
     <div class="figure-footer plot-actions"><button aria-label="Zoom in" @click="zoom(.5)">+</button><button aria-label="Zoom out" @click="zoom(2)">−</button><button :disabled="!changed" @click="reset">Reset view</button><button @click="save">Save PNG…</button><output aria-label="Plot viewport">{{ viewportText }}</output></div>
     <p class="plot-hint">Drag to zoom · Shift-drag to pan · Ctrl-scroll to zoom · 0 to reset</p>
     <p v-if="message" role="status" class="rich-unavailable">{{ message }}</p>

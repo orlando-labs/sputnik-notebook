@@ -110,7 +110,33 @@ struct RichTextPreview: NSViewRepresentable {
     let variables: [NotebookTextVariable]
     var markdown = false
     var reveal: NotebookTextReveal? = nil
-    final class Coordinator { var revealed: UUID? }
+    final class Coordinator {
+        var revealed: UUID?
+        var text: String?
+        var formatting = ""
+        var markdown = false
+        var preset: NotebookColorPreset?
+        var variables: [NotebookTextVariable] = []
+        var decoded: NSAttributedString?
+        var rendered: NSAttributedString?
+        var applied: NSAttributedString?
+        func render(text: String, formatting: String, markdown: Bool,
+                    variables: [NotebookTextVariable]) -> NSAttributedString {
+            let sourceChanged = self.text != text || self.formatting != formatting ||
+                self.markdown != markdown || preset != NotebookPalette.currentPreset
+            if sourceChanged {
+                decoded = markdown ? NotebookMarkdown.render(text) :
+                    ((try? RichTextCodec.decode(text: text, formatting: formatting)) ?? NSAttributedString(string: text))
+                self.text = text; self.formatting = formatting
+                self.markdown = markdown; preset = NotebookPalette.currentPreset
+            }
+            if sourceChanged || rendered == nil || self.variables != variables {
+                rendered = RichTextInterpolation.render(decoded ?? NSAttributedString(string: text), variables: variables)
+                self.variables = variables
+            }
+            return rendered!
+        }
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -137,10 +163,12 @@ struct RichTextPreview: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView else { return }
-        let decoded = markdown ? NotebookMarkdown.render(text) :
-            ((try? RichTextCodec.decode(text: text, formatting: formatting)) ?? NSAttributedString(string: text))
-        let rendered = RichTextInterpolation.render(decoded, variables: variables)
-        if !view.attributedString().isEqual(to: rendered) { view.textStorage?.setAttributedString(rendered) }
+        let cache = context.coordinator
+        let rendered = cache.render(text: text, formatting: formatting, markdown: markdown, variables: variables)
+        if cache.applied !== rendered {
+            if !view.attributedString().isEqual(to: rendered) { view.textStorage?.setAttributedString(rendered) }
+            cache.applied = rendered
+        }
         if let reveal, context.coordinator.revealed != reveal.id,
            view.string.utf16.elementsEqual(reveal.text.utf16), NSMaxRange(reveal.range) <= view.string.utf16.count {
             context.coordinator.revealed = reveal.id

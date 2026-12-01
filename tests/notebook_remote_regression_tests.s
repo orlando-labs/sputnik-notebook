@@ -4,7 +4,45 @@ from "./notebook_remote_test_support" import check, eventually, document
 from notebook.core.common import digest
 import sqlite3
 
-export inputs, actions, durable_restart
+export inputs, config_inputs, actions, durable_restart
+
+def config_inputs(h):
+  project = "config_inputs"
+  doc = document("value = notebook.config(\"config\")[:epochs]\nexport value\nvalue\n")
+  doc[:version] = 5
+  doc[:dependencies] = []
+  doc[:inputs] = [{id: "config", title: "Config", type: "string", default: "{\"epochs\":10}"}]
+  doc[:boards] = [{id: "config", title: "Config", sheet: "main", components: [
+    {id: "config", kind: "input", title: "Config", input: "config", control: {style: "json"}}]}]
+  doc[:sheets][0][:cells][0][:mode] = "watch"
+  doc[:sheets].push!({id: "consumer", title: "Consumer", imports: [{name: "imported", sheet: "main", cell: "1", "export": "value"}],
+    cells: [{id: "2", kind: "code", mode: "watch", source: "imported + 1\n"}]})
+  saved = h.upload(project, doc)
+  run = h.start(project, saved[:revision])
+  check(h.wait_run(run[:run_id])[:result][:cells][0][:result] == "10", "initial config reader")
+  run = eventually: h.start(project, saved[:revision], null, {sheet_id: "consumer", cell_id: "2"})
+  check(h.wait_run(run[:run_id])[:result][:cells][0][:result] == "11", "initial imported reader")
+  route = "/v1/projects/" + project
+  state = h.call("GET", route + "/inputs")
+  applied = eventually:
+    h.call("PUT", route + "/inputs", {command_id: "config-apply", revision: saved[:revision], base_version: state[:version],
+      values: {config: Json.generate("{\"epochs\":30}")}})
+  applied[:run_ids].each |id|:
+    result = h.wait_run(id)[:result][:cells][0]
+    check(result[:dirty] and result[:config_requires_run] and result[:result] in ["10", "11"], "remote Apply must retain stale results without evaluation")
+  runs_before = h.call("GET", route + "/runs")[:runs].filter: $it[:action] == "run"
+  blocked = eventually:
+    reply = h.request("POST", route + "/runs", {command_id: "blocked-consumer", revision: saved[:revision], sheet_id: "consumer", cell_id: "2", action: "run"})
+    reply if reply[0] == 409 and reply[1][:error].contains?("Run source cell 1")
+  check(blocked[1][:error].contains?("Run source cell 1"), "imported Run must require explicit source Run")
+  runs_after = h.call("GET", route + "/runs")[:runs].filter: $it[:action] == "run"
+  check(runs_after.count == runs_before.count, "blocked imported Run must not schedule either worker")
+  source = eventually: h.start(project, saved[:revision])
+  check(h.wait_run(source[:run_id])[:result][:cells][0][:result] == "30", "explicit remote Run reads accepted config")
+  consumer = eventually: h.start(project, saved[:revision], null, {sheet_id: "consumer", cell_id: "2"})
+  check(h.wait_run(consumer[:run_id])[:result][:cells][0][:result] == "31", "explicit imported reader Run")
+  h.delete(project)
+  print "PASS config inputs: stale-only Apply, explicit source Run and remote import barrier"
 
 def equal(left, right, message): check(digest(left) == digest(right), message)
 

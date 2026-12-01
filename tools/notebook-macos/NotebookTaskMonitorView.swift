@@ -5,6 +5,9 @@ struct NotebookTaskMonitorView: View {
     let tab: NotebookTab
     @State private var errorsOnly = false
     var body: some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab, kind: .runtime)) { display }
+    }
+    private var display: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let telemetry = model.telemetry(in: tab) {
                 HStack {

@@ -20,8 +20,9 @@ consent acceptance. Review operator quotas before enabling private workspaces.
 
 Use [Dockerfile](Dockerfile) with the sibling context from
 `sputnik-notebook/tools/container-context`. Build `sputnik-release-sdk:1.1.0`
-with the `sdk` target in the Notebook root Dockerfile. The web image checks that
-the rebuilt SDK reports Sputnik 1.1.0 and requires full
+with the `sdk` target in the Notebook root Dockerfile, or reuse the verified
+bootstrap image. The web image rebuilds the copied sources, checks that
+the resulting SDK reports Sputnik 1.1.2 and requires full
 native Core/web/operator binaries, runs the Sputnik public-session integration
 suite, and builds frontend assets with Node in a separate build stage. Python
 and Node are not installed in the runtime image.

@@ -97,13 +97,20 @@ private func check(_ condition: Bool, _ message: String) throws {
         let nextYAML = "# New source\nepochs: 12\noptimizer: {rate: 0.5}\n"
         let nextTOML = "epochs = 14\n[optimizer]\nrate = 0.5\n"
         try check(await inputs(model, ["yaml": quote(nextYAML), "toml": quote(nextTOML)]), model.error ?? "YAML/TOML Apply failed")
-        try check(Double(cell(model, "6").result) == 6 && Double(cell(model, "7").result) == 7, "YAML/TOML Watch readers not updated")
+        try check(Double(cell(model, "6").result) == 1.75 && Double(cell(model, "7").result) == 4 && cell(model, "6").dirty && cell(model, "7").dirty,
+                  "YAML/TOML Apply executed Watch readers instead of marking them stale")
+        try check(await perform(model, "run_all"), "explicit YAML/TOML Run failed")
+        try check(Double(cell(model, "6").result) == 6 && Double(cell(model, "7").result) == 7, "explicit YAML/TOML Run did not use accepted configs")
         if native { try await nativeEditor(model) }
         let updated = #"{"epochs":20,"optimizer":{"rate":0.01},"seed":9223372036854775807}"#
+        let previousWatch = cell(model, "2").result, previousManual = cell(model, "4").result
         try check(await inputs(model, ["training": quote(updated)]), model.error ?? "project Apply failed")
         let manual = model.presentation(for: cell(model, "4"), in: model.snapshot!.tabs.first!)
-        try check(cell(model, "2").result == "20" && manual.result?.text == "10" && manual.stale,
-                  "Watch/Manual semantics failed: watch=\(cell(model, "2").result), manual=\(String(describing: manual.result?.text)), stale=\(manual.stale)")
+        try check(cell(model, "2").result == previousWatch && cell(model, "2").dirty && cell(model, "5").dirty && manual.result?.text == previousManual && manual.stale,
+                  "config Apply did not preserve stale Watch/Manual results")
+        try check(await perform(model, "run", cellID: "2"), "explicit config reader Run failed")
+        try check(cell(model, "2").result == "20" && cell(model, "5").dirty && cell(model, "4").dirty,
+                  "Run did not keep other config consumers stale")
         try check(Double(cell(model, "3").result) == 1.5, "project config leaked into cell scope")
         try check(!(await inputs(model, ["training": quote(#"{"epochs":99,"epochs":100}"#)])), "duplicate input accepted")
         model.clearError()
@@ -122,7 +129,9 @@ private func check(_ condition: Bool, _ message: String) throws {
         try check(cell(model, "3").cell_inputs!.first(where: { $0.id == "other" })!.editingText == "1", "invalid form partially published")
         let localText = #"{"epochs":8,"optimizer":{"rate":0.5}}"#
         let applied = await withCheckedContinuation { c in model.setCellInputs(["training": quote(localText), "other": "2"], cell: cell(model, "3"), tab: model.snapshot!.tabs.first!) { c.resume(returning: $0) } }
-        try check(applied && Double(cell(model, "3").result) == 4 && cell(model, "2").result == "20", "local form Apply or isolation failed")
+        try check(applied && Double(cell(model, "3").result) == 1.5 && cell(model, "3").dirty && cell(model, "2").result == "20", "local form Apply executed code or leaked scope")
+        try check(await perform(model, "run", cellID: "3"), "explicit local config Run failed")
+        try check(Double(cell(model, "3").result) == 4, "local Run did not use accepted form values")
         ui = cell(model, "3").cell_ui!
         ui.inputs[0].default_json = quote(localText)
         let savedDefault = await withCheckedContinuation { c in model.saveCellUI(ui, cell: cell(model, "3"), tab: model.snapshot!.tabs.first!) { c.resume(returning: $0) } }
@@ -210,8 +219,10 @@ private func check(_ condition: Bool, _ message: String) throws {
         try capture(content, name: "light.png")
         try press("config-apply")
         let deadline = Date().addingTimeInterval(10)
-        while (cell(model, "2").result != "12" || modal.isVisible) && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
-        try check(cell(model, "2").result == "12" && !modal.isVisible, "modal Apply did not publish and close")
+        while (model.busy || modal.isVisible) && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        try check(cell(model, "2").result == "10" && cell(model, "2").dirty && !modal.isVisible && model.snapshot!.inputs!.first!.editingText.contains("12"), "modal Apply did not publish, mark stale and close without evaluation")
+        try check(await perform(model, "run_all"), "explicit Run after modal Apply failed")
+        try check(cell(model, "2").result == "12", "explicit Run ignored modal config")
         try check(textViews(host).isEmpty, "applied config expanded into an inline editor")
         let dark = NSHostingView(rootView: ConfigHost(model: model).padding(20).background(NotebookPalette.canvas).foregroundStyle(NotebookPalette.ink).environment(\.colorScheme, .dark))
         window.contentView = dark
@@ -243,8 +254,10 @@ private func check(_ condition: Bool, _ message: String) throws {
         try capture(form, name: "form-staged.png")
         try click(form, window: window, x: form.bounds.width - 50, top: 89)
         let formDeadline = Date().addingTimeInterval(10)
-        while cell(model, "2").result != "13" && Date() < formDeadline { try await Task.sleep(nanoseconds: 20_000_000) }
-        try check(cell(model, "2").result == "13", "form Apply did not publish staged modal config")
+        while model.busy && Date() < formDeadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        try check(cell(model, "2").result == "12" && cell(model, "2").dirty && model.snapshot!.inputs!.first!.editingText.contains("13"), "form Apply executed code or did not publish staged config")
+        try check(await perform(model, "run_all"), "explicit Run after form Apply failed")
+        try check(cell(model, "2").result == "13", "Run ignored staged form config")
 
         for format in [NotebookConfigFormat.yaml, .toml] {
             let config = NSHostingView(rootView: ConfigHost(model: model, inputID: format.rawValue, format: format).padding(20)
@@ -266,6 +279,8 @@ private func check(_ condition: Bool, _ message: String) throws {
             let end = Date().addingTimeInterval(10)
             while sheet.isVisible && Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
             try check(!sheet.isVisible && model.snapshot!.inputs!.first(where: { $0.id == format.rawValue })!.editingText == text, "\(format.title) modal Apply failed")
+            let reader = format == .yaml ? "6" : "7"
+            try check(cell(model, reader).dirty, "\(format.title) modal Apply did not mark reader stale")
         }
     }
 
@@ -281,8 +296,8 @@ private func check(_ condition: Bool, _ message: String) throws {
     }
     private static func quote(_ text: String) -> String { String(decoding: try! JSONEncoder().encode(text), as: UTF8.self) }
     @MainActor private static func cell(_ model: NotebookModel, _ id: String) -> NotebookCell { model.snapshot!.tabs.first!.cells.first { $0.id == id }! }
-    @MainActor private static func perform(_ model: NotebookModel, _ action: String) async -> Bool {
-        await withCheckedContinuation { c in model.perform(action) { c.resume(returning: $0) } }
+    @MainActor private static func perform(_ model: NotebookModel, _ action: String, cellID: String? = nil) async -> Bool {
+        await withCheckedContinuation { c in model.perform(action, commandCellID: cellID) { c.resume(returning: $0) } }
     }
     @MainActor private static func inputs(_ model: NotebookModel, _ values: [String: String]) async -> Bool {
         await withCheckedContinuation { c in model.setProjectInputs(values) { c.resume(returning: $0) } }

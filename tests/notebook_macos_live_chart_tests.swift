@@ -87,6 +87,7 @@ private enum LiveChartTests {
         application.setActivationPolicy(.accessory)
         do {
             try axisLimitsTests()
+            try tickSpacingTests()
             if CommandLine.arguments.contains("--axis-editor-ui") { try axisEditorUITests() }
             else { try rendererTests() }
             if let flag = CommandLine.arguments.firstIndex(of: "--training-benchmark") {
@@ -97,6 +98,51 @@ private enum LiveChartTests {
         } catch {
             fputs("live chart tests failed: \(error)\n", stderr)
             exit(1)
+        }
+    }
+
+    private static func tickSpacingTests() throws {
+        let chart = NotebookLiveChart(id: "loss", points: [.init(x: 1, y: 0.265), .init(x: 2, y: 0.445)],
+                                      total_points: 2, replace_chart: true)
+        for appearance in NotebookLiveChartAppearance.allCases {
+            for requested in [false, true] {
+                let style = NotebookLiveChartStyle(title: "Loss", xLabel: "Epoch", yLabel: "Loss", stroke: "#2276da",
+                    xStep: requested ? 100 : nil, yStep: requested ? 100 : nil, appearance: appearance)
+                let size = CGSize(width: 350, height: 240)
+                let scene = NotebookLiveChartScene.make(chart: chart, style: style, size: size)!
+                for range in [[0, 0.265, 3, 0.445], [1.01, 83.1, 1.09, 96.9], [-0.48, -0.48, -0.26, -0.26],
+                              [1e10, 1e-8, 1e10 + 0.1, 1.1e-8]] {
+                    let view = PlotViewport(range)!, frame = scene.plotFrame(view: view, size: size)
+                    for axis in ["x", "y"] {
+                        let ticks = scene.axisTicks(view: view, frame: frame, axis: axis)
+                        let low = axis == "x" ? view.xMin : view.yMin, high = axis == "x" ? view.xMax : view.yMax
+                        try check(ticks.values.count >= 2 && ticks.values.allSatisfy { $0 >= low && $0 <= high },
+                                  "every visible axis needs at least two ticks, including narrow, offset and negative domains")
+                        let labels = ticks.values.map { NotebookPlotScene.tick($0, span: min(ticks.step, high - low)) }
+                        try check(Set(labels).count >= 2, "tick labels must distinguish the visible values")
+                        if scene.paper != nil {
+                            let major = scene.paperGridLines(view: view, frame: frame).filter { $0.axis == axis && $0.level == 10 }
+                            try check(major.map(\.value) == ticks.values, "paper major lines follow every labeled tick")
+                        }
+                    }
+                }
+                if appearance == .graphPaperAmber && !requested {
+                    try scene.png(view: scene.initialViewport, width: 350, height: 240)!.write(to:
+                        URL(fileURLWithPath: "build/live-chart-axis-ticks-preview.png"))
+                }
+            }
+            let style = NotebookLiveChartStyle(title: "Loss", xLabel: "Epoch", yLabel: "Loss", stroke: "#2276da",
+                xStep: 0.5, yStep: 0.05, appearance: appearance)
+            let size = CGSize(width: 600, height: 360)
+            let scene = NotebookLiveChartScene.make(chart: chart, style: style, size: size)!
+            let frame = scene.plotFrame(view: scene.initialViewport, size: size)
+            try check(scene.ticks?.x_step == 0.5 && scene.ticks?.y_step == 0.05, "live scene retains authored tick spacing")
+            try check(scene.axisTicks(view: scene.initialViewport, frame: frame, axis: "x").step == 0.5 &&
+                      scene.axisTicks(view: scene.initialViewport, frame: frame, axis: "y").step == 0.05,
+                      "both appearance styles use custom X and Y steps")
+            let component = NotebookBoardComponent(id: "loss", kind: "live_chart", title: "Loss", x_step: 0.5, y_step: 0.05)
+            let saved = try JSONDecoder().decode(NotebookBoardComponent.self, from: JSONEncoder().encode(component))
+            try check(saved.x_step == 0.5 && saved.y_step == 0.05, "tick spacing survives component serialization")
         }
     }
 

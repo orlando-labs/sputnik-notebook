@@ -1,12 +1,24 @@
 import AppKit
 import ImageIO
 
+private enum NotebookFigurePreviews {
+    static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 128 * 1024 * 1024
+        cache.countLimit = 256
+        return cache
+    }()
+}
+
 /// Bytes and captions are runtime output, not persisted project content.
 struct NotebookFigurePanel: Codable {
     var id: String? = nil
     var shadow: Bool = false
     var plot_scene: String? = nil {
-        didSet { scene = NotebookPlotScene.decode(plot_scene, width: width, height: height) }
+        didSet {
+            scene = NotebookPlotScene.decode(plot_scene, width: width, height: height)
+            previewIdentity = UUID()
+        }
     }
     let mime: String
     let caption: String
@@ -14,6 +26,9 @@ struct NotebookFigurePanel: Codable {
     let height: Int
     let data: Data
     private(set) var scene: NotebookPlotScene? = nil
+    // Copies of an immutable panel share this identity. Avoid hashing megabytes
+    // of image data on every layout pass; cache memory remains globally bounded.
+    private var previewIdentity = UUID()
 
     private enum CodingKeys: String, CodingKey { case id, plot_scene, mime, caption, width, height, data, shadow }
     init(plot_scene: String? = nil, mime: String, caption: String, width: Int, height: Int, data: Data, id: String? = nil, shadow: Bool = false) {
@@ -33,6 +48,16 @@ struct NotebookFigurePanel: Codable {
     }
 
     func image(maxPixelSize: Int = 1200) -> NSImage? {
+        let size = max(1, min(8192, maxPixelSize))
+        let key = (previewIdentity.uuidString + ":" + String(size)) as NSString
+        if let image = NotebookFigurePreviews.images.object(forKey: key) { return image }
+        guard let image = decodeImage(maxPixelSize: size) else { return nil }
+        NotebookFigurePreviews.images.setObject(image, forKey: key,
+            cost: Int(image.size.width * image.size.height * 4))
+        return image
+    }
+
+    private func decodeImage(maxPixelSize: Int) -> NSImage? {
         if mime == "application/vnd.sputnik.plot+json", data.isEmpty, let scene,
            let png = scene.png(view: scene.initialViewport, width: width, height: height) {
             return NSImage(data: png)

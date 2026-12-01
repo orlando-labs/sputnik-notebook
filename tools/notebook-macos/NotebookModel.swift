@@ -273,6 +273,55 @@ private struct SourceDraft {
     let formatting: String?
 }
 private struct SourceEdit { let key: SourceKey; let draft: SourceDraft }
+
+enum NotebookOpeningStage: String, CaseIterable {
+    case reading, restoring, decoding, preparing, presenting
+    var title: String {
+        switch self {
+        case .reading: return "Reading notebook files…"
+        case .restoring: return "Restoring saved results…"
+        case .decoding: return "Loading images and results…"
+        case .preparing: return "Preparing workspace…"
+        case .presenting: return "Opening workspace…"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .reading: return "Loading sheets, modules and saved images."
+        case .restoring, .decoding: return "Large notebooks with many images can take a little longer."
+        case .preparing, .presenting: return "Preparing sheets and boards for display."
+        }
+    }
+}
+struct NotebookOpeningState: Identifiable {
+    let id: UUID
+    let name: String
+    let creating: Bool
+    let started: Date
+    var stage: NotebookOpeningStage = .reading
+}
+struct NotebookOpenMetrics: Codable {
+    var milliseconds: [String: Double] = [:]
+    var snapshotBytes = 0
+    var totalMilliseconds: Double { milliseconds.values.reduce(0, +) }
+}
+
+/// Live presentations have a different lifetime and update rate from the
+/// document. Only mounted consumers of this sheet/cell subscribe to this signal.
+final class NotebookLiveUpdates: ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+    private(set) var revision: UInt64 = 0
+    func publish() {
+        revision &+= 1
+        objectWillChange.send()
+    }
+}
+enum NotebookLiveUpdateKind: Hashable { case presentation, charts, images, runtime }
+private struct LiveUpdateKey: Hashable {
+    let tab: String
+    let cell: String?
+    let kind: NotebookLiveUpdateKind
+}
 struct NotebookFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -365,7 +414,7 @@ private final class NotebookWorker {
         liveQueue.async {
             var snapshot: NotebookLiveSnapshot?
             if let json = sputnik_notebook_control_live(currentControl?.pointer) {
-                snapshot = try? JSONDecoder().decode(NotebookLiveSnapshot.self, from: Data(String(cString: json).utf8))
+                snapshot = try? JSONDecoder().decode(NotebookLiveSnapshot.self, from: Data(bytes: json, count: strlen(json)))
                 sputnik_notebook_string_free(json)
             }
             DispatchQueue.main.async { completion(snapshot) }
@@ -383,11 +432,13 @@ private final class NotebookWorker {
         return NotebookFailure(message: error.map { String(cString: $0) } ?? "Notebook operation failed.")
     }
 
-    private func snapshot() throws -> NotebookSnapshot {
+    private func snapshot(willDecode: ((Int) -> Void)? = nil) throws -> NotebookSnapshot {
         var error: UnsafeMutablePointer<CChar>?
         guard let json = sputnik_notebook_snapshot(handle, &error) else { throw failure(error) }
         defer { sputnik_notebook_string_free(json) }
-        let state = try JSONDecoder().decode(NotebookSnapshot.self, from: Data(String(cString: json).utf8))
+        let count = strlen(json)
+        willDecode?(count)
+        let state = try JSONDecoder().decode(NotebookSnapshot.self, from: Data(bytes: json, count: count))
         if let message = state.resource_policy?.validationError { throw NotebookFailure(message: message) }
         return state
     }
@@ -411,9 +462,23 @@ private final class NotebookWorker {
     }
 
     func open(path: String, create: Bool, title: String, document: UUID,
-              completion: @escaping (NotebookSnapshot?, String?) -> Void) {
+              progress: @escaping (NotebookOpeningStage) -> Void,
+              completion: @escaping (NotebookSnapshot?, String?, NotebookOpenMetrics) -> Void) {
         queue.async {
             var candidate: OpaquePointer?
+            var metrics = NotebookOpenMetrics()
+            var stage = NotebookOpeningStage.reading
+            var stageStarted = ProcessInfo.processInfo.systemUptime
+            func advance(_ next: NotebookOpeningStage) {
+                let now = ProcessInfo.processInfo.systemUptime
+                metrics.milliseconds[stage.rawValue] = (now - stageStarted) * 1000
+                stage = next; stageStarted = now
+                DispatchQueue.main.async { progress(next) }
+            }
+            func finishedMetrics() -> NotebookOpenMetrics {
+                metrics.milliseconds[stage.rawValue] = (ProcessInfo.processInfo.systemUptime - stageStarted) * 1000
+                return metrics
+            }
             do {
                 guard !path.utf8.contains(0), !title.utf8.contains(0) else {
                     throw NotebookFailure(message: "Project paths and titles cannot contain NUL characters.")
@@ -421,14 +486,21 @@ private final class NotebookWorker {
                 var error: UnsafeMutablePointer<CChar>?
                 candidate = sputnik_notebook_open(path, create ? 1 : 0, title, &error)
                 guard candidate != nil else { throw self.failure(error) }
+                advance(.restoring)
                 // Decode before replacing the current project, including on
                 // malformed/unsupported source bytes or protocol failures.
                 let previous = self.handle
                 self.handle = candidate
                 let initial: NotebookSnapshot
-                do { initial = try self.snapshot() }
+                do {
+                    initial = try self.snapshot { bytes in
+                        metrics.snapshotBytes = bytes
+                        advance(.decoding)
+                    }
+                }
                 catch { self.handle = previous; throw error }
                 self.handle = previous
+                advance(.preparing)
                 // Every GUI execution uses the helper, including Finder opens.
                 // Enabling transport is inert; only execution loads code.
                 var candidateControl: NotebookControl?
@@ -463,11 +535,13 @@ private final class NotebookWorker {
                 self.settingsPath = initial.path
                 self.localGrants = grants
                 let nextControl = candidateControl
-                DispatchQueue.main.async { self.control = nextControl; completion(initial, nil) }
+                let report = finishedMetrics()
+                DispatchQueue.main.async { self.control = nextControl; completion(initial, nil, report) }
             } catch {
                 sputnik_notebook_destroy(candidate)
                 let message = error.localizedDescription
-                DispatchQueue.main.async { completion(nil, message) }
+                let report = finishedMetrics()
+                DispatchQueue.main.async { completion(nil, message, report) }
             }
         }
     }
@@ -519,6 +593,18 @@ private final class NotebookWorker {
             catch { if operationError == nil { operationError = error.localizedDescription } }
             let result = state, message = operationError
             DispatchQueue.main.async { completion(result, message) }
+        }
+    }
+
+    // Selection changes no source or presentation. In particular, never turn a
+    // sidebar click into serialization/decoding of every result in the book.
+    func select(tab: String, document: UUID, completion: @escaping (String?) -> Void) {
+        queue.async {
+            guard self.document == document else { return }
+            var failure: String?
+            do { try self.command("select", tab: tab) }
+            catch { failure = error.localizedDescription }
+            DispatchQueue.main.async { completion(failure) }
         }
     }
     func selectImage(_ index: Int, channel: String, tab: String, document: UUID, completion: @escaping (String?) -> Void) {
@@ -838,6 +924,7 @@ final class NotebookModel: ObservableObject {
                         self.liveReceived = Dictionary(uniqueKeysWithValues: state.cells.map { ($0.id, ProcessInfo.processInfo.systemUptime) })
                         for cell in state.cells where cell.audio_controls_updated == true { self.audioSession.apply(cell.audio_controls ?? [], tab: "sheet:" + sheet) }
                         self.updateExecutingCell(state.executing_cell, tab: "sheet:" + sheet)
+                        self.publishLive(tab: "sheet:" + sheet, cells: state.cells, telemetry: state.telemetry_updated == true)
                     }
                     if let error { continuation.resume(throwing: NotebookRemoteFailure(status: 0, message: error)) }
                     else { continuation.resume() }
@@ -887,16 +974,38 @@ final class NotebookModel: ObservableObject {
     @Published private(set) var executingTargetID: String?
     @Published private(set) var executionStarted: Date?
     @Published private(set) var executingWorker = false
-    @Published private(set) var workerLastContact: Date? = nil
-    @Published private(set) var runtimeTelemetry: [String: NotebookRuntimeTelemetry] = [:]
-    @Published private(set) var runtimeSampleDates: [String: Date] = [:]
+    private(set) var workerLastContact: Date? = nil
+    private(set) var runtimeTelemetry: [String: NotebookRuntimeTelemetry] = [:]
+    private(set) var runtimeSampleDates: [String: Date] = [:]
     @Published private(set) var executionPhase = 0
     @Published private(set) var executingCells: [String: String] = [:]
     @Published private(set) var cellNavigation: NotebookCellNavigation?
     @Published private var selectedTabID: String?
     private var navigationRevision = 0
     private var executionTimer: Timer?
-    @Published private(set) var liveCells: [String: NotebookLiveCell] = [:]
+    private(set) var liveCells: [String: NotebookLiveCell] = [:]
+    private var liveUpdateSignals: [LiveUpdateKey: NotebookLiveUpdates] = [:]
+    func liveUpdates(in tab: NotebookTab, cell: NotebookCell? = nil,
+                     kind: NotebookLiveUpdateKind = .presentation) -> NotebookLiveUpdates {
+        let key = LiveUpdateKey(tab: tab.id, cell: cell?.id, kind: kind)
+        if let updates = liveUpdateSignals[key] { return updates }
+        let updates = NotebookLiveUpdates(); liveUpdateSignals[key] = updates
+        return updates
+    }
+    private func publishLive(tab: String, cells: [NotebookLiveCell], telemetry: Bool) {
+        func publish(_ kind: NotebookLiveUpdateKind, _ changed: [NotebookLiveCell]) {
+            liveUpdateSignals[LiveUpdateKey(tab: tab, cell: nil, kind: kind)]?.publish()
+            for cell in changed {
+                liveUpdateSignals[LiveUpdateKey(tab: tab, cell: cell.id, kind: kind)]?.publish()
+            }
+        }
+        publish(.presentation, cells)
+        let charts = cells.filter { $0.charts_updated != false || $0.charts_reset == true }
+        if !charts.isEmpty { publish(.charts, charts) }
+        let images = cells.filter { $0.images_updated != false }
+        if !images.isEmpty { publish(.images, images) }
+        if telemetry { publish(.runtime, []) }
+    }
     private var liveTab = ""
     private var liveReceived: [String: TimeInterval] = [:]
     private var nativeTrusted = false
@@ -954,6 +1063,7 @@ final class NotebookModel: ObservableObject {
                 self.liveCells[cell.id] = cell
                 self.liveReceived[cell.id] = ProcessInfo.processInfo.systemUptime
             }
+            self.publishLive(tab: owner ?? self.liveTab, cells: state.cells, telemetry: state.telemetry_updated == true)
         }
     }
     func telemetry(in tab: NotebookTab) -> NotebookRuntimeTelemetry? {
@@ -1052,7 +1162,8 @@ final class NotebookModel: ObservableObject {
     var canNavigate: Bool { snapshot != nil && !closing && canEdit && editorFailures.isEmpty }
     private func updateExecutingCell(_ cell: String?, tab: String) {
         guard let cell, !tab.isEmpty else { return }
-        executingCells[tab] = cell.isEmpty ? nil : cell
+        let next = cell.isEmpty ? nil : cell
+        if executingCells[tab] != next { executingCells[tab] = next }
     }
     var executingCell: NotebookCellLocation? {
         let focused = activeBoard.flatMap { controller(for: $0) } ?? activeTab
@@ -1115,18 +1226,8 @@ final class NotebookModel: ObservableObject {
         guard source(for: cell, in: tab).utf16.elementsEqual(cell.source.utf16),
               NotebookSourceLines(cell.source).selection(for: range, in: cell.source as NSString) != nil else { return }
         if activeTab?.id != tab.id || activeBoard != nil || bookPage != nil {
-            if executingWorker { selectTab(tab) }
-            else {
-                navigationRevision &+= 1
-                let revision = navigationRevision
-                perform("select", tab: tab) { [weak self] success in
-                    if success, self?.navigationRevision == revision {
-                        self?.selectedBoardID = nil
-                        self?.showSource(range, cell: cell, tab: tab)
-                    }
-                }
-                return
-            }
+            selectTab(tab)
+            guard activeTab?.id == tab.id, activeBoard == nil, bookPage == nil else { return }
         }
         selectedCellID = cell.id
         cellNavigation = NotebookCellNavigation(location: NotebookCellLocation(tab: tab.id, cell: cell.id),
@@ -1305,7 +1406,8 @@ final class NotebookModel: ObservableObject {
         executingCells = [:]
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.executionPhase = self.worker.phase
+            let phase = self.worker.phase
+            if self.executionPhase != phase { self.executionPhase = phase }
             self.meterResources()
             self.pollLive()
         }
@@ -1318,6 +1420,8 @@ final class NotebookModel: ObservableObject {
     var packageHomeOverride: URL?
     var packageBoardDepth = 0
     @Published var busy = false
+    @Published private(set) var opening: NotebookOpeningState?
+    private(set) var lastOpenMetrics: NotebookOpenMetrics?
     @Published private var pendingImageSelections: [ImageSelectionKey: PendingImageSelection] = [:]
     @Published var dependencyOperationActive = false
     func pauseForDependencyChanges() {
@@ -2241,26 +2345,29 @@ final class NotebookModel: ObservableObject {
         onChange?()
     }
     func selectTab(_ tab: NotebookTab, completion: (() -> Void)? = nil) {
-        guard canNavigate else { return }
+        guard canNavigate, let tab = snapshot?.tabs.first(where: { $0.id == tab.id }) else { return }
+        if activeTab?.id == tab.id, activeBoard == nil, bookPage == nil {
+            completion?()
+            return
+        }
         searchInspectionBoard = nil
         navigationRevision &+= 1
         let revision = navigationRevision
-        let selected = { [weak self] in
-            guard let self, self.navigationRevision == revision else { return }
-            self.selectedBoardID = nil
-            self.bookPage = nil
-            self.updateBoardWindowSheet()
-            completion?()
+        let document = documentIdentity
+        selectedTabID = tab.id
+        selectedCellID = tab.selected_cell.isEmpty ? tab.cells.first?.id ?? "" : tab.selected_cell
+        selectedBoardID = nil
+        bookPage = nil
+        updateBoardWindowSheet()
+        // The serial owner also remembers selection for future saves. This is
+        // queued behind an active run without blocking local navigation or
+        // submitting drafts; the next real command still submits all drafts.
+        worker.select(tab: tab.id, document: document) { [weak self] failure in
+            guard let self, self.documentIdentity == document,
+                  self.navigationRevision == revision, let failure else { return }
+            self.error = failure
         }
-        if executingWorker {
-            selectedTabID = tab.id
-            selectedCellID = tab.selected_cell.isEmpty ? tab.cells.first?.id ?? "" : tab.selected_cell
-            selected()
-            return
-        }
-        perform("select", tab: tab) { success in
-            if success { selected() }
-        }
+        completion?()
     }
     @discardableResult
     func revealSearchMatch(_ match: NotebookSearchMatch, focus: Bool = true) -> Bool {
@@ -2363,6 +2470,10 @@ final class NotebookModel: ObservableObject {
         let liveKeys = Set(state.tabs.flatMap { tab in
             tab.cells.map { SourceKey(tab: tab.id, cell: $0.id) }
         })
+        let liveTabs = Set(state.tabs.map(\.id))
+        liveUpdateSignals = liveUpdateSignals.filter { key, _ in
+            liveTabs.contains(key.tab) && (key.cell.map { liveKeys.contains(SourceKey(tab: key.tab, cell: $0)) } ?? true)
+        }
         // A successful deletion has already consumed the submitted draft.
         // Keeping it would make every subsequent Save target a stale CellId.
         drafts = drafts.filter { liveKeys.contains($0.key) }
@@ -2391,14 +2502,23 @@ final class NotebookModel: ObservableObject {
         busy = true
         error = nil
         let identity = UUID()
-        worker.open(path: url.path, create: create, title: url.deletingPathExtension().lastPathComponent, document: identity) { [weak self] state, error in
+        opening = NotebookOpeningState(id: identity, name: url.deletingPathExtension().lastPathComponent,
+                                       creating: create, started: Date())
+        lastOpenMetrics = nil
+        worker.open(path: url.path, create: create, title: url.deletingPathExtension().lastPathComponent, document: identity,
+                    progress: { [weak self] stage in
+            guard self?.opening?.id == identity else { return }
+            self?.opening?.stage = stage
+        }) { [weak self] state, error, metrics in
             guard let self else { return }
-            self.busy = false
+            if state != nil { self.opening?.stage = .presenting }
+            let presentingStarted = ProcessInfo.processInfo.systemUptime
             if let state {
                 self.packageRuntime.stopAll()
                 self.nativeTrusted = false
                 self.livePollGeneration &+= 1
                 self.liveCells = [:]
+                self.liveUpdateSignals = [:]
                 self.executingCells = [:]; self.cellNavigation = nil; self.selectedTabID = nil
                 self.drafts.removeAll()
                 self.retainedResults = [:]; self.suppressedResults = []; self.observedResetEpochs = []
@@ -2433,6 +2553,11 @@ final class NotebookModel: ObservableObject {
                 }
             }
             self.error = error
+            var report = metrics
+            report.milliseconds[NotebookOpeningStage.presenting.rawValue] = (ProcessInfo.processInfo.systemUptime - presentingStarted) * 1000
+            self.lastOpenMetrics = report
+            self.opening = nil
+            self.busy = false
             if state != nil { self.checkPermissionHandoff() }
             self.onChange?()
             completion?(state != nil)

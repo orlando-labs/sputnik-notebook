@@ -93,6 +93,17 @@ struct NotebookView: View {
                 welcomeView
             }
         }
+        .disabled(model.opening != nil)
+        .overlay {
+            if let opening = model.opening {
+                ZStack {
+                    NotebookPalette.canvas.opacity(0.82).ignoresSafeArea()
+                    NotebookOpeningView(opening: opening)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+        }
         .onChange(of: collapseEligibleCells) { collapsedCells.formIntersection(collapseEligibleCells) }
         .onChange(of: model.documentIdentity) { collapsedCells.removeAll(); collapsedModuleFolders.removeAll() }
         .onChange(of: model.documentIdentity) { model.search.reset(); model.searchVisible = false }
@@ -313,7 +324,7 @@ struct NotebookView: View {
             .padding(.bottom, 23)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     tabSection(
                         "Sheets",
                         symbol: "plus",
@@ -332,7 +343,7 @@ struct NotebookView: View {
                         structurePrompt = StructurePrompt(kind: .module)
                     }
                     bookFilesSection
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("BOARDS").font(.system(size: 10, weight: .bold)).foregroundStyle(NotebookPalette.muted)
                             Spacer()
@@ -416,7 +427,7 @@ struct NotebookView: View {
         tabs: [NotebookTab],
         onAdd: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        LazyVStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -733,6 +744,8 @@ struct NotebookView: View {
     private func notebookContent(_ tab: NotebookTab, snapshot: NotebookSnapshot) -> some View {
         ScrollViewReader { proxy in
         ScrollView {
+            // Native editor buffers and their Undo stacks must survive scrolling.
+            // Live output has its own observation boundary below each editor.
             VStack(alignment: .leading, spacing: 17) {
                 pageHeader(tab, snapshot: snapshot)
 
@@ -1153,6 +1166,7 @@ struct NotebookView: View {
     }
 
     private func codeCellOutput(_ cell: NotebookCell, tab: NotebookTab, selected: Bool) -> some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab, cell: cell)) {
         VStack(alignment: .leading, spacing: 8) {
             NotebookCellDisplay(model: model, cell: cell, tab: tab, kind: .progress)
             evaluationOutput(cell, tab: tab)
@@ -1171,6 +1185,7 @@ struct NotebookView: View {
             if selected && !cell.locals.isEmpty {
                 localsPanel(cell.locals)
             }
+        }
         }
     }
 

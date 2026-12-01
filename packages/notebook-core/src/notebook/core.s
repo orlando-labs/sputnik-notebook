@@ -760,6 +760,9 @@ class Core:
         next null unless sheet_imports(runtime.project, requested[:revision], [link]).empty?
         owner = @runtimes[?key(runtime.project, link[:sheet])]
         next owner.active if owner and owner.active
+        if owner:
+          previous = owner.cells.find: $it[:id] == link[:cell]
+          next null if previous and previous[?:config_requires_run]
         result = start_run({project_id: runtime.project, revision: requested[:revision],
           sheet_id: link[:sheet], cell_id: link[:cell], action: "run", command_id: SecureRandom.hex(16)}, internal: true)
         result[:run_id]
@@ -771,6 +774,17 @@ class Core:
 
   def transfer_run_finished?(id):
     @mutex.synchronize: terminal?(run(id)[:state])
+
+  def require_config_imports_ready(id, document, sheet, visited = []):
+    return if visited.include?(sheet[:id])
+    visited = visited + [sheet[:id]]
+    (sheet[?:imports] or []).each |link|:
+      owner = @runtimes[?key(id, link[:sheet])]
+      previous = if owner then owner.cells.find: $it[:id] == link[:cell] else null
+      if previous and previous[?:config_requires_run]:
+        fail(409, "Config dependency is stale; Run source cell " + link[:cell] + " in sheet " + link[:sheet] + " first")
+      provider = document[:sheets].find: $it[:id] == link[:sheet]
+      require_config_imports_ready(id, document, provider, visited) if provider
 
   def order_sheet(document, sheet, visited, ordered):
     return if visited[?sheet[:id]]
@@ -868,6 +882,7 @@ class Core:
     linked = not target and document[:sheets].any? |item|: not (item[?:imports] or []).empty?
     fail(409, "a linked sheet iteration is running") if linked and @transfer_waves[?id] and not internal
     fail(422, "unsupported execution action") unless ["run", "run_all", "action_run"].include?(action) or (internal and ["inputs", "watch", "periodic_run"].include?(action))
+    require_config_imports_ready(id, document, sheet) if not internal and not target
     input_state = input_state or cell_inputs(id)
     input_document = input_document or resolve_inputs(revision, input_state[:values])[:document]
     owner = if target then "service_" + digest([target[:board], target[:component]]) else sheet[:id]

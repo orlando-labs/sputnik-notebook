@@ -14,7 +14,10 @@ struct NotebookCellComponentsView: View {
         ForEach(components) { component in
             VStack(alignment: .leading, spacing: 10) {
                 if component.kind != "live_chart" { Text(component.title).font(.headline) }
-                content(component)
+                if ["live_chart", "image", "audio", "table"].contains(component.kind) {
+                    let kind: NotebookLiveUpdateKind = component.kind == "live_chart" ? .charts : component.kind == "image" ? .images : .presentation
+                    NotebookLiveContent(updates: model.liveUpdates(in: tab, cell: cell, kind: kind)) { content(component) }
+                } else { content(component) }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -54,6 +57,7 @@ struct NotebookCellComponentsView: View {
                     title: component.title, caption: component.caption ?? "",
                     xLabel: component.x_label ?? "X", yLabel: component.y_label ?? "Y", stroke: component.stroke ?? "#86505f",
                     yMin: component.y_min, yMax: component.y_max, xMin: component.x_min, xMax: component.x_max,
+                    xStep: component.x_step, yStep: component.y_step,
                     running: running,
                     appearance: NotebookLiveChartAppearance(rawValue: component.settings.chart_style ?? "") ?? .plain,
                     shadow: component.shadow ?? false).equatable()

@@ -30,6 +30,24 @@ const input=(page:Page,title='Dataset input')=>page.getByRole('region',{name:tit
 async function pick(page:Page,name:string,bytes:Buffer,title='Dataset input') { await input(page,title).getByLabel('Choose '+title,{exact:true}).setInputFiles({name,mimeType:'application/octet-stream',buffer:bytes});await expect(input(page,title)).toContainText('Draft · not applied') }
 async function applyMedia(page:Page,id:string,title='Dataset input') { const before=(await(await request(page,endpoint(id))).json()).notebook.revision;await input(page,title).getByRole('button',{name:'Apply media',exact:true}).click();await expect.poll(async()=>(await(await request(page,endpoint(id))).json()).notebook.revision).not.toBe(before);await expect(input(page,title).getByRole('button',{name:'Apply media',exact:true})).toBeDisabled();return(await(await request(page,endpoint(id))).json()).notebook }
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64')
+
+test('accepted carousel images open in the viewer and download their original bytes', async ({ page }) => {
+ await login(page); const project = await book(page, '42\n')
+ await pick(page, 'accepted.png', png, 'Gallery input'); await applyMedia(page, project.id, 'Gallery input')
+ const before = (await (await request(page, endpoint(project.id))).json()).notebook
+ await input(page, 'Gallery input').getByRole('button', { name: 'Open image…', exact: true }).click()
+ const dialog = page.getByRole('dialog', { name: 'Image viewer', exact: true })
+ await expect(dialog.getByRole('img')).toHaveAttribute('alt', 'accepted.png')
+ await expect(dialog.locator('footer')).toContainText('1 × 1 px')
+ await dialog.getByRole('button', { name: 'Rotate left', exact: true }).click()
+ const waiting = page.waitForEvent('download')
+ await dialog.getByRole('button', { name: 'Save original…', exact: true }).click()
+ expect(await readFile((await (await waiting).path())!)).toEqual(png)
+ await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+ expect((await (await request(page, endpoint(project.id))).json()).notebook.revision).toBe(before.revision)
+ expect((await registry(page, project.id)).runs).toEqual([])
+})
+
 async function state(page:Page,id:string){return(await(await request(page,base(id)+'/inputs')).json())}
 async function command(page:Page,id:string,component='file',data=Buffer.from('alpha,beta\n1,2\n'),extension='csv') {const saved=(await(await request(page,endpoint(id))).json()).notebook,values=await state(page,id);return {command_id:crypto.randomUUID(),revision:saved.revision,base_version:values.version,board_id:'audio',component_id:component,operation:'replace',extension,name:'sample.'+extension,data:data.toString('base64')}}
 

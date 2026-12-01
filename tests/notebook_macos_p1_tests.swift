@@ -57,6 +57,7 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         board = model.snapshot!.boards!.first!
         var styledChart = board.allComponents.first { $0.kind == "live_chart" }!
         styledChart.shadow = true
+        styledChart.x_step = 0.5; styledChart.y_step = 0.05
         var chartSettings = styledChart.settings; chartSettings.chart_style = "graph_paper_amber"; styledChart.p1 = chartSettings
         let styleSaved = await withCheckedContinuation { c in model.saveComponent(styledChart, board: board) { c.resume(returning: $0) } }
         try check(styleSaved, model.error ?? "save live chart appearance")
@@ -95,6 +96,8 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         try check(reopened && model.snapshot?.boards?.first?.allComponents.first(where: { $0.kind == "parameter_presets" })?.settings.presets?[1].title == "Fast renamed", "presets survive reopen")
         try check(model.snapshot?.boards?.first?.allComponents.first(where: { $0.id == styledChart.id })?.settings.chart_style == "graph_paper_amber", "chart appearance survives native save and reopen")
         try check(model.snapshot?.boards?.first?.allComponents.first(where: { $0.id == styledChart.id })?.shadow == true, "live chart shadow survives native save and reopen")
+        let savedChart = model.snapshot?.boards?.first?.allComponents.first { $0.id == styledChart.id }
+        try check(savedChart?.x_step == 0.5 && savedChart?.y_step == 0.05, "tick spacing survives native save and reopen")
         try check(model.snapshot?.inputs?.first(where: { $0.id == "gain" })?.editingText == "1.0", "reopen restores defaults")
         let rerun = await perform(model, "run_all"); try check(rerun, "rerun preview")
     }
@@ -153,13 +156,19 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         try check(wrapped.frames[0].height > 24 && wrapped.frames[0].width <= 140, "long legend titles wrap vertically without truncation")
         try check(NotebookChartLegendLayout(sizes: [], width: 0).size.height == 0, "empty legends have no rows")
         let render = NotebookMultiSeriesRenderState(), size = CGSize(width: 280, height: 300)
-        render.capture(series, style: style, size: size, scene: NotebookMultiSeriesScene.make(series, style: style, size: size))
+        let exportScene = NotebookMultiSeriesScene.make(series, style: style, size: size)!
+        let insets = NotebookChartLegendInsets.make(scene: exportScene, viewport: nil, size: size)
+        let plotFrame = exportScene.plotFrame(view: exportScene.initialViewport, size: size)
+        try check(insets.leading == plotFrame.minX && insets.trailing == size.width - plotFrame.maxX && insets.bottom == exportScene.padding,
+                  "legend uses the plot frame's horizontal margins and the paper's bottom inset")
+        let exportLegend = NotebookChartLegendLayout.measure(series, width: plotFrame.width)
+        render.capture(series, style: style, size: size, scene: exportScene)
         guard let full = render.png(viewport: nil), let bitmap = NSBitmapImageRep(data: full) else { throw P1Failure(message: "eleven-series PNG export failed") }
-        try check(bitmap.pixelsWide == 560 && bitmap.pixelsHigh == Int((size.height + narrow.size.height + 16) * 2), "PNG reserves the full adaptive legend below the unchanged plot canvas")
+        try check(bitmap.pixelsWide == 560 && bitmap.pixelsHigh == Int((size.height + insets.top + exportLegend.size.height + insets.bottom) * 2), "PNG reserves the legend with the same margins as the plot")
         let selected = [series[10]]
         guard let filtered = render.png(viewport: PlotViewport([0, 0, 3, 100]), series: selected), let selectedBitmap = NSBitmapImageRep(data: filtered) else { throw P1Failure(message: "filtered PNG export failed") }
-        let selectedLegend = NotebookChartLegendLayout.measure(selected, width: 252)
-        try check(selectedBitmap.pixelsHigh == Int((size.height + selectedLegend.size.height + 16) * 2), "export uses the current visibility selection before a redraw capture")
+        let selectedLegend = NotebookChartLegendLayout.measure(selected, width: plotFrame.width)
+        try check(selectedBitmap.pixelsHigh == Int((size.height + insets.top + selectedLegend.size.height + insets.bottom) * 2), "export uses the current visibility selection before a redraw capture")
         try check(render.png(viewport: nil, series: []) == nil, "hiding every series cannot export an old captured chart")
         // Unique magenta identifies a hidden curve and its marker/text in the
         // actual output pixels, not only in the layout's metadata.
@@ -200,7 +209,7 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
         let series = classSeries()
         state.tabs[0].cells[0].charts = series.map(\.chart)
         model.snapshot = state
-        var component = NotebookBoardComponent(id: "legend-preview", kind: "live_chart", title: "Validation precision · 11 классов", x_label: "Epoch", y_label: "Precision / %", y_min: 0, y_max: 100, p1: .init(series: series.map(\.settings)))
+        var component = NotebookBoardComponent(id: "legend-preview", kind: "live_chart", title: "Validation precision · 11 классов", x_label: "Epoch", y_label: "Precision / %", y_min: 0, y_max: 100, p1: .init(series: series.map(\.settings), chart_style: "graph_paper_amber"))
         component.shadow = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 640), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; defer { window.close() }; window.makeKeyAndOrderFront(nil)
@@ -225,7 +234,36 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
                 let height = host.fittingSize.height; heights.append(height)
                 window.setContentSize(CGSize(width: width, height: height)); host.layoutSubtreeIfNeeded()
                 try check(abs((canvases(host).first?.bounds.height ?? 0) - 344) < 1, "legend wrapping and stale diagnostics keep the plot canvas height unchanged")
+                guard let canvas = canvases(host).first else { throw P1Failure(message: "legend chart canvas missing") }
+                let canvasRect = canvas.convert(canvas.bounds, to: host)
+                let canvasTop = host.isFlipped ? canvasRect.minY : host.bounds.height - canvasRect.maxY
+                guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw P1Failure(message: "legend preview pixels missing") }
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let scaleX = Double(bitmap.pixelsWide) / host.bounds.width, scaleY = Double(bitmap.pixelsHigh) / host.bounds.height
+                let paper = bitmap.colorAt(x: Int((canvasRect.minX + 6) * scaleX),
+                    y: Int((canvasTop + 344 + 14) * scaleY))?.usingColorSpace(.deviceRGB)
+                try check((paper?.blueComponent ?? 1) < 0.94, "interactive legend sits on the chart's amber paper, inside its shadow and clipping")
                 try snapshot(host, name: "legend-ui-\(Int(width))\(stale ? "-stale" : "").png")
+                if !stale {
+                    let selected = PlotViewport([0, 0, 1.5, 100])!
+                    canvas.onZoom?(selected)
+                    try await Task.sleep(nanoseconds: 50_000_000); host.layoutSubtreeIfNeeded()
+                    let insets = NotebookChartLegendInsets.make(scene: canvas.scene, viewport: canvas.viewport, size: canvas.bounds.size)
+                    let layout = NotebookChartLegendLayout.measure(series, width: canvas.bounds.width - insets.leading - insets.trailing)
+                    for enabled in [false, true] {
+                        for index in series.indices {
+                            let frame = layout.frames[index]
+                            try click(host, window: window, x: canvasRect.minX + insets.leading + frame.midX,
+                                      fromTop: canvasTop + 344 + insets.top + frame.midY)
+                            try await Task.sleep(nanoseconds: 30_000_000); host.layoutSubtreeIfNeeded()
+                        }
+                        let correct = enabled ? canvases(host).first?.displayed.count == 11 : canvases(host).isEmpty
+                        if !correct { try snapshot(host, name: "legend-toggle-failure-\(Int(width))-\(enabled).png") }
+                        try check(correct, "legend buttons at width \(width), enabled=\(enabled), remaining=" +
+                                  (canvases(host).first?.displayed.map { $0.settings.id }.joined(separator: ",") ?? "none"))
+                    }
+                    try check(canvases(host).first?.viewport == selected, "legend toggles preserve the selected axes")
+                }
             }
             try check(heights[1] > heights[0], "a narrow legend grows the board row instead of shrinking the plot")
         }

@@ -48,7 +48,7 @@ export function sampledPoints(points: Point[], maximum = 2048): Point[] {
   return result
 }
 
-export interface ChartStyle { title?: string; x_label?: string; y_label?: string; x_min?: number; x_max?: number; y_min?: number; y_max?: number; stroke?: string }
+export interface ChartStyle { title?: string; x_label?: string; y_label?: string; x_min?: number; x_max?: number; y_min?: number; y_max?: number; x_step?: number; y_step?: number; stroke?: string }
 export interface StyledChart { chart: LiveChart; stroke: string }
 export function chartFigure(chart: LiveChart, style: ChartStyle = {}): Figure | null {
   return chartsFigure([{ chart, stroke: style.stroke || '#d97706' }], style)
@@ -93,10 +93,11 @@ export function chartsFigure(series: StyledChart[], style: ChartStyle = {}): Fig
     const command = points.length === 1 ? [3, item.stroke, 'none', 0, 1, 3, points] : [2, item.stroke, 2, 1, points]
     return { kind: points.length === 1 ? 'points' : 'line', commands: [command] }
   })
-  const id = series[0]!.chart.id
+  const id = series[0]!.chart.id, styled = style.x_step !== undefined || style.y_step !== undefined
   return { id, mime: 'application/vnd.sputnik.plot+json', caption: style.title === undefined ? id : '', width: 640, height: 420,
-    plot_scene: JSON.stringify({ version: 1, bounds, frame: [56, top, 528, height], padding: 56, color_scale: false, aspect_equal: false,
-      y_down: false, axes: true, background: '#ffffff', title, x_label: style.x_label ?? 'X', y_label: style.y_label ?? 'Y', layers, decorations: [] }) }
+    plot_scene: JSON.stringify({ version: styled ? 2 : 1, bounds, frame: [56, top, 528, height], padding: 56, color_scale: false, aspect_equal: false,
+      y_down: false, axes: true, background: '#ffffff', title, x_label: style.x_label ?? 'X', y_label: style.y_label ?? 'Y', layers, decorations: [],
+      ...(styled ? { typography: { size: 11, color: '#334155' }, ticks: { x_step: style.x_step ?? null, y_step: style.y_step ?? null } } : {}) }) }
 }
 export function chartCSV(chart: LiveChart) {
   return 'X,Y\r\n' + chart.points.map(([x, y]) => `${x},${y}\r\n`).join('')

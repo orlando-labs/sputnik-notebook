@@ -6,7 +6,7 @@ from notebook.core.common import digest, command_at
 from notebook.core.host import ServiceProcess
 import sqlite3
 from net.http import Server
-from "./notebook_remote_regression_tests" import inputs, actions, durable_restart
+from "./notebook_remote_regression_tests" import inputs, config_inputs, actions, durable_restart
 from "./notebook_remote_desktop_tests" import desktop_actions, targeted_commands
 
 export main
@@ -528,11 +528,16 @@ def main():
   parser.arg("--worker", required: true)
   parser.arg("--compiler", required: true)
   parser.arg("--root", required: true)
-  parser.arg("--mode", default: "remote", choices: ["remote", "serve", "catalog", "catalog-ui", "command", "restart", "desktop-actions", "grants", "transfers", "artifacts", "handoff", "language"])
+  parser.arg("--mode", default: "remote", choices: ["remote", "serve", "catalog", "catalog-ui", "command", "restart", "desktop-actions", "grants", "transfers", "artifacts", "handoff", "language", "config"])
   parser.arg("--ui-test")
   args = parser.parse_or_raise
   root = args[:root]
   fs.mkdir_p(root)
+  if args[:mode] == "config":
+    h = Harness(args, root + "/config")
+    try: config_inputs(h)
+    ensure: h.close!()
+    return 0
   if args[:mode] == "language":
     h = Harness(args, root + "/language")
     try: execution(h)
@@ -601,6 +606,7 @@ def main():
           grants(h)
           book_grants(h)
           inputs(h)
+          config_inputs(h)
           actions(h)
           durable_restart(h)
           targeted_commands(h)

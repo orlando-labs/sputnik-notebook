@@ -117,7 +117,7 @@ struct NotebookBoardView: View {
     }
 
     private func gridView(rows: [NotebookBoardRow], components: [NotebookBoardComponent], tab: NotebookTab) -> AnyView {
-        AnyView(VStack(spacing: 16) {
+        AnyView(LazyVStack(spacing: 16) {
             ForEach(rows) { row in
                 NotebookBoardRowLayout(height: row.height) {
                     ForEach(components.filter { !$0.isService && $0.row == row.id }) { component in
@@ -141,7 +141,16 @@ struct NotebookBoardView: View {
             if model.remote.isSelected { unavailable("Package boards require local execution") }
             else { NotebookPackageBoardView(model: model, runtime: model.packageRuntime, board: board, component: component, height: height) }
         } else {
-            componentCard(component, tab: tab, height: height)
+            // Containers retain their child view identities. Subscribe only at
+            // cards that directly read live data, never at the whole board.
+            if ["live_chart", "image", "image_carousel", "log"].contains(component.kind) {
+                let kind: NotebookLiveUpdateKind = component.kind == "live_chart" ? .charts : component.kind == "log" ? .presentation : .images
+                NotebookLiveContent(updates: model.liveUpdates(in: tab, kind: kind)) {
+                    componentCard(component, tab: tab, height: height)
+                }
+            } else {
+                componentCard(component, tab: tab, height: height)
+            }
         }
     }
 
@@ -215,7 +224,8 @@ struct NotebookBoardView: View {
                                       xLabel: component.x_label ?? "X",
                                       yLabel: component.y_label ?? "Y", stroke: component.stroke ?? "#d97706",
                                       yMin: component.y_min, yMax: component.y_max,
-                                      xMin: component.x_min, xMax: component.x_max, running: model.executingWorker,
+                                      xMin: component.x_min, xMax: component.x_max,
+                                      xStep: component.x_step, yStep: component.y_step, running: model.executingWorker,
                                       cellHeight: component.v_align == "stretch" ? height.map { max(48, $0 - 36) } : nil,
                                       appearance: NotebookLiveChartAppearance(rawValue: component.settings.chart_style ?? "") ?? .plain,
                                       shadow: component.shadow ?? false)

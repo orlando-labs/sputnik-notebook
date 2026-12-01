@@ -56,6 +56,7 @@ struct NotebookPlotControls<Canvas: View>: View {
     var onOpen: (() -> Void)? = nil
     var onSave: (() -> Void)? = nil
     var onShare: (() -> Void)? = nil
+    var resetBadgeBottomInset: CGFloat = 0
     @ViewBuilder var canvas: () -> Canvas
     @State private var showAxes = false
     @State private var xMin = ""
@@ -90,7 +91,7 @@ struct NotebookPlotControls<Canvas: View>: View {
                             .padding(.horizontal, 9).padding(.vertical, 5)
                             .background(.regularMaterial, in: Capsule())
                             .accessibilityIdentifier("plot-reset-axes")
-                            .padding(6)
+                            .padding(6).offset(y: -resetBadgeBottomInset)
                     }
                 }
             if showAxes {

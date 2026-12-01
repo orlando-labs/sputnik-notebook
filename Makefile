@@ -138,6 +138,16 @@ test-notebook-worker-host: $(BUILD_DIR)/notebook_worker_host_tests $(BUILD_DIR)/
 test-notebook-core: notebook-core test-notebook-worker-host $(BUILD_DIR)/notebook_core_readiness_tests $(SPUTNIK_REMOTE_COMPILER)
 	$(BUILD_DIR)/notebook_core_readiness_tests
 	node tests/notebook_core_test.mjs --native
+
+.PHONY: test-notebook-config-stale
+$(BUILD_DIR)/notebook_config_stale_tests: tests/notebook_config_stale_tests.cpp $(NOTEBOOK_CORE_LIBRARY)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(NOTEBOOK_CORE_LIBRARY) $(LDFLAGS) $(SPUTNIK_DYNAMIC_EXPORT_FLAGS) $(SPUTNIK_DYNAMIC_LOADER_LIBS) -o $@
+test-notebook-config-stale: $(BUILD_DIR)/notebook_config_stale_tests $(BUILD_DIR)/sputnik-notebook-worker
+	$(BUILD_DIR)/notebook_config_stale_tests "$(abspath $(BUILD_DIR)/sputnik-notebook-worker)"
+test-core: test-notebook-config-stale
+.PHONY: test-notebook-config-remote
+test-notebook-config-remote: remote-core
+	tests/run-remote-tests "$(SPUTNIK_REMOTE_COMPILER)" "$(abspath $(BUILD_DIR))" config --vm
 ifeq ($(UNAME_S),Darwin)
 .PHONY: test-notebook-worker-ui
 test-notebook-worker-ui: notebook-macos $(BUILD_DIR)/notebook_macos_model_tests
@@ -243,6 +253,18 @@ test-notebook-module-tree: $(BUILD_DIR)/notebook_macos_module_tree_tests
 
 test-notebook-carousel-navigation: $(BUILD_DIR)/notebook_macos_model_tests $(BUILD_DIR)/sputnik-notebook-worker
 	$(BUILD_DIR)/notebook_macos_model_tests --carousel-navigation
+
+.PHONY: test-notebook-responsiveness
+test-notebook-responsiveness: $(BUILD_DIR)/notebook_macos_model_tests $(BUILD_DIR)/notebook_macos_richtext_tests $(BUILD_DIR)/notebook_macos_board_layout_tests $(BUILD_DIR)/sputnik-notebook-worker
+	$(BUILD_DIR)/notebook_macos_model_tests --responsiveness
+	$(BUILD_DIR)/notebook_macos_richtext_tests
+	$(BUILD_DIR)/notebook_macos_board_layout_tests --live-updates
+
+.PHONY: test-notebook-opening
+test-notebook-opening: $(BUILD_DIR)/notebook_macos_model_tests $(BUILD_DIR)/notebook_macos_board_layout_tests $(BUILD_DIR)/notebook-macos/isputnik_tabs_tests $(BUILD_DIR)/sputnik-notebook-worker
+	$(BUILD_DIR)/notebook_macos_model_tests --opening
+	$(BUILD_DIR)/notebook_macos_board_layout_tests --opening
+	$(BUILD_DIR)/notebook-macos/isputnik_tabs_tests
 
 $(BUILD_DIR)/notebook_macos_library_tests: tests/notebook_macos_library_tests.swift tools/notebook-macos/NotebookLibrary.swift tools/notebook-macos/NotebookWelcomeView.swift tools/notebook-macos/NotebookPalette.swift
 	xcrun swiftc -swift-version 5 -O -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/swift-cache $^ -framework AppKit -framework SwiftUI -o $@
@@ -424,10 +446,10 @@ endif
 test: test-core
 ifeq ($(UNAME_S),Darwin)
 CORE_TEST_DIR := $(BUILD_DIR)/notebook-macos
-CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_saved_results_tests,$(TEST_NAMES))
+CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_saved_results_tests notebook_config_stale_tests,$(TEST_NAMES))
 else
 CORE_TEST_DIR := $(BUILD_DIR)/core
-CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_saved_results_tests notebook_macos_bridge_tests notebook_board_tests notebook_periodic_tests notebook_cell_component_tests,$(TEST_NAMES))
+CORE_TEST_NAMES := $(filter-out notebook_worker_tests notebook_worker_host_tests notebook_plot_tests notebook_saved_results_tests notebook_config_stale_tests notebook_macos_bridge_tests notebook_board_tests notebook_periodic_tests notebook_cell_component_tests,$(TEST_NAMES))
 $(CORE_TEST_DIR)/%_tests: tests/%_tests.cpp $(NOTEBOOK_CORE_LIBRARY)
 	@mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(SPUTNIK_DIR)/tools/isputnik/terminal_wait.cpp $(NOTEBOOK_CORE_LIBRARY) $(LDFLAGS) $(SPUTNIK_DYNAMIC_EXPORT_FLAGS) $(SPUTNIK_DYNAMIC_LOADER_LIBS) -o $@
@@ -457,7 +479,7 @@ $(BUILD_DIR)/notebook_macos_config_tests: tests/notebook_macos_config_tests.swif
 	xcrun swiftc -swift-version 5 -Onone -target $(MAC_NOTEBOOK_TARGET) -module-cache-path $(BUILD_DIR)/notebook-macos/config-swift-cache -import-objc-header packages/notebook-core/include/notebook/core/notebook.h tests/notebook_macos_config_tests.swift $(BOARD_LAYOUT_TEST_SWIFT) $(NOTEBOOK_CORE_LIBRARY) -framework AppKit -framework SwiftUI -lc++ $(LDFLAGS) -o $@
 
 .PHONY: test-notebook-config
-test-notebook-config: $(BUILD_DIR)/notebook_macos_config_tests $(BUILD_DIR)/sputnik-notebook-worker
+test-notebook-config: test-notebook-config-stale $(BUILD_DIR)/notebook_macos_config_tests $(BUILD_DIR)/sputnik-notebook-worker
 	$(BUILD_DIR)/notebook_macos_config_tests --worker "$(abspath $(BUILD_DIR)/sputnik-notebook-worker)" --output "$(abspath $(BUILD_DIR))/config-editor"
 	python3 tests/notebook_config_remote_inputs_tests.py "$(abspath $(BUILD_DIR)/sputnik-notebook-worker)"
 test-notebook-macos: test-notebook-config

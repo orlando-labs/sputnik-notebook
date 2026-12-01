@@ -65,6 +65,55 @@ agree with HEAD when Git is present. Nightly/daily builds require the Sputnik
 commit; an archive must provide `SPUTNIK_SOURCE_REVISION`. Cleanliness remains
 unknown for archives even with a supplied commit.
 
+### Navigation and live presentation updates
+
+Opening or creating a notebook immediately displays an animated activity card
+over the welcome screen or previous notebook. It names the notebook, shows elapsed
+time, and follows the actual file reading, saved-result restoration, decoding and
+workspace preparation stages. The indicator is indeterminate: these operations
+do not expose a reliable work total. The previous notebook stays protected until
+the replacement is fully loaded; failures dismiss the indicator and preserve its
+drafts. Opening remains inert and never executes notebook code.
+
+The multi-tab host loads its module-source snapshot once and supplies it to each
+sheet, rather than repeatedly rereading the same modules and project manifest.
+Saved image inputs and previous results still load when opening the notebook.
+`make test-notebook-opening` verifies loading-state lifecycle and failure recovery,
+the native activity card, and the shared module-source snapshot. For phase timings,
+run `build/notebook_macos_model_tests --opening-benchmark /path/to/copy.sputnikbook`.
+To verify the indicator inside the full workspace against a large saved notebook,
+run `build/notebook_macos_board_layout_tests --opening-project /path/to/copy.sputnikbook --output /existing/output/directory`.
+This opens the supplied copy without executing it and captures the loading and
+loaded workspace states.
+
+Sheet selection updates the local selection immediately, including while a worker
+is running. A lightweight `select` command follows on the serial owner queue; it
+does not submit source drafts, enter global busy state, or request a document
+snapshot. The next edit/save/execution operation submits pending drafts through
+the existing command path. An editor buffer that cannot be represented still
+blocks navigation. Board selection is also local.
+
+Live cell data, contact timestamps and telemetry do not publish changes on the
+document's `ObservableObject`. Mounted consumers observe sheet/cell presentation
+signals instead. Execution phase and running-cell markers publish only when they
+change. This keeps frequent progress and timer updates out of the sidebar and
+source editors. Sidebar sections and board rows use lazy stacks; native sheet
+editors remain mounted to preserve their buffers and Undo stacks when scrolling.
+
+Image previews share a bounded cache (128 MiB / 256 entries), keyed by immutable
+panel identity and decode size. Replacing a panel or its plot scene invalidates
+the identity. Read-only text previews retain parsed Markdown/rich text and only
+redo interpolation when published variables change.
+
+`make test-notebook-responsiveness` checks immediate selection across 32 sheets,
+absence of navigation snapshots, retained drafts and owner selection after Save
+All, navigation during Run All and Stop, scoped live notifications, preview reuse
+and Markdown cache invalidation. A native UI regression streams chart points
+through a real worker and verifies that the mounted multi-series canvas advances
+without publishing document changes. The model executable also accepts
+`--navigation-benchmark /path/to/copy.sputnikbook` for a read-only navigation
+measurement on a larger fixture.
+
 ### Project library
 
 The welcome screen's **Notebook Library** and each project's details can be

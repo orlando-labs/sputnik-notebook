@@ -16,6 +16,7 @@ private enum ImageTests {
         window.isReleasedWhenClosed = false
         defer { window.close(); try? FileManager.default.removeItem(at: root) }
         do {
+            try checkViewerGeometry()
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             if let output {
                 for name in ["gray", "rgb", "rgba"] {
@@ -49,7 +50,8 @@ private enum ImageTests {
             try check(jpg.image() != nil, "JPEG decodes with matching dimensions")
             let series = NotebookImageSeries(id: "gallery", caption: "Series caption · two images published from code", images: [panel, jpg])
             for mode in ["fit", "fill", "auto-height"] {
-                let view = NSHostingView(rootView: NotebookImageView(series: series, carousel: true, mode: mode, cellHeight: mode == "auto-height" ? nil : 420)
+                var selectedImage = 0
+                let view = NSHostingView(rootView: NotebookImageView(series: series, carousel: true, mode: mode, cellHeight: mode == "auto-height" ? nil : 420, onSelection: { selectedImage = $0 })
                     .padding(20).frame(width: 360).background(NotebookPalette.card))
                 view.frame = NSRect(x: 0, y: 0, width: 360, height: 500)
                 window.contentView = view; window.setContentSize(NSSize(width: 360, height: 500)); window.makeKeyAndOrderFront(nil)
@@ -60,9 +62,11 @@ private enum ImageTests {
                     try click(view, window: window, x: 110, fromBottom: 50)
                     try await Task.sleep(nanoseconds: 120_000_000); view.layoutSubtreeIfNeeded()
                     try check(try snapshotBytes(view) != firstFrame, "Next changes the displayed image/caption")
+                    try check(selectedImage == 1, "Next selects the second carousel image")
                     if let output { try snapshot(view, path: output.appendingPathComponent("carousel-next.png")) }
                     try click(view, window: window, x: 34, fromBottom: 50)
                     try await Task.sleep(nanoseconds: 120_000_000); view.layoutSubtreeIfNeeded()
+                    try check(selectedImage == 0, "Previous restores the first carousel image")
                     if let output { try snapshot(view, path: output.appendingPathComponent("carousel-previous.png")) }
                 }
             }
@@ -71,6 +75,8 @@ private enum ImageTests {
             try check(abs(autoWide.fittingSize.height - autoNarrow.fittingSize.height - 120) < 30,
                       "auto-height grows with width while preserving aspect ratio")
             try await checkHeightLimits(window: window, output: output)
+            try await checkViewer(window: window, series: series, output: output)
+            if CommandLine.arguments.contains("--viewer-only") { print("notebook macOS image viewer tests passed"); return }
             let opened = await withCheckedContinuation { continuation in
                 model.open(url: root.appendingPathComponent("Images.sputnikbook"), create: true) { continuation.resume(returning: $0) }
             }
@@ -148,6 +154,54 @@ private enum ImageTests {
             }
             print("notebook macOS image tests passed")
         } catch { fputs("image UI tests failed: \(error)\n", stderr); exit(1) }
+    }
+    private static func checkViewerGeometry() throws {
+        let image = CGSize(width: 1200, height: 600), viewport = CGSize(width: 600, height: 400)
+        var transform = NotebookImageTransform()
+        try check(transform.effectiveScale(image: image, viewport: viewport) == 0.5, "fit contains the entire image")
+        transform.setMode(.fill)
+        try check(abs(transform.effectiveScale(image: image, viewport: viewport) - 2 / 3) < 0.0001, "fill covers the viewport")
+        transform.actualSize(displayScale: 2)
+        try check(transform.scale == 0.5, "1:1 respects Retina physical pixels")
+        transform.rotate(90)
+        try check(transform.orientedSize(image) == CGSize(width: 600, height: 1200), "rotation swaps the fitted dimensions")
+        transform.setMode(.fit)
+        try check(abs(transform.effectiveScale(image: image, viewport: viewport) - 1 / 3) < 0.0001, "rotated fit contains the image")
+        transform.zoom(2, image: image, viewport: viewport, displayScale: 2)
+        try check(transform.mode == .custom && abs(transform.scale - 2 / 3) < 0.0001, "zoom continues from the rotated fit scale")
+        let pan = transform.constrained(CGSize(width: 1000, height: -1000), image: image, viewport: viewport, scale: transform.scale)
+        try check(pan == CGSize(width: 0, height: -200), "panning cannot lose the image outside the viewport")
+        transform.rotate(-90)
+        try check(transform.rotation == 0 && transform.pan == .zero, "reverse rotation restores orientation and centers")
+    }
+    @MainActor private static func checkViewer(window: NSWindow, series: NotebookImageSeries, output: URL?) async throws {
+        let view = NSHostingView(rootView: NotebookImageView(series: series, carousel: true, cellHeight: 420, selected: 1).padding(20).frame(width: 520))
+        window.contentView = view; window.setContentSize(NSSize(width: 520, height: 500)); window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        if let output { try snapshot(view, path: output.appendingPathComponent("viewer-source.png")) }
+        try click(view, window: window, x: 260, fromBottom: 300)
+        let deadline = Date().addingTimeInterval(5)
+        while window.attachedSheet == nil && Date() < deadline { try await Task.sleep(nanoseconds: 40_000_000) }
+        guard let sheet = window.attachedSheet, let content = sheet.contentView else { throw ImageFailure(message: "Clicking the carousel image did not open a viewer sheet") }
+        try await Task.sleep(nanoseconds: 300_000_000); content.layoutSubtreeIfNeeded()
+        try check(content.bounds.width >= 760 && content.bounds.height >= 540, "viewer opens a fully sized sheet")
+        if let output { try snapshot(content, path: output.appendingPathComponent("viewer-fit.png")) }
+        func key(_ text: String, code: UInt16) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code),
+                  sheet.performKeyEquivalent(with: event) else { throw ImageFailure(message: "Viewer keyboard shortcut was not handled: \(text)") }
+        }
+        try key("1", code: 18)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let actual = try snapshotBytes(content)
+        try key("r", code: 15)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try check(try snapshotBytes(content) != actual, "rotate shortcut changes the displayed raster")
+        try key("=", code: 24); try key("-", code: 27); try key("0", code: 29)
+        if let output { try snapshot(content, path: output.appendingPathComponent("viewer-reset.png")) }
+        try key("\u{1b}", code: 53)
+        let closing = Date().addingTimeInterval(5)
+        while window.attachedSheet != nil && Date() < closing { try await Task.sleep(nanoseconds: 40_000_000) }
+        try check(window.attachedSheet == nil, "Escape closes the image viewer")
     }
     @MainActor private static func click(_ view: NSView, window: NSWindow, x: Double, fromBottom: Double) throws {
         let point = view.convert(NSPoint(x: x, y: view.isFlipped ? view.bounds.height - fromBottom : fromBottom), to: nil)

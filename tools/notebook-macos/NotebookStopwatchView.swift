@@ -13,6 +13,9 @@ struct NotebookCellTimer: View {
     @ObservedObject var model: NotebookModel
     let cell: NotebookCell, tab: NotebookTab
     var body: some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab, cell: cell)) { display }
+    }
+    @ViewBuilder private var display: some View {
         if model.cellTiming(cell, in: tab)?.running == true {
             TimelineView(.periodic(from: .now, by: 0.05)) { _ in timer }
         } else { timer }
@@ -47,6 +50,9 @@ struct NotebookStopwatchView: View {
     let tab: NotebookTab
     var channel = "default"
     var body: some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab)) { content }
+    }
+    private var content: some View {
         Group {
             if model.stopwatches(in: tab, channel: channel).running {
                 TimelineView(.periodic(from: .now, by: 0.05)) { _ in display }

@@ -1,5 +1,5 @@
 schema = "sputnik.packages.lock.v1"
-sputnik_version = "1.1.1"
+sputnik_version = "1.1.2"
 
 [[packages]]
 name = "notebook-core"

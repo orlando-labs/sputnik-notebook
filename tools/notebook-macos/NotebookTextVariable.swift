@@ -19,7 +19,7 @@ func notebookSearchTableVersion(columns: [String], rows: [(String, [String])]) -
     return String(hash.finalize())
 }
 
-struct NotebookTextVariable: Identifiable {
+struct NotebookTextVariable: Identifiable, Equatable {
     let name: String
     let value: String
     let cellID: String

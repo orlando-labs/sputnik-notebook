@@ -504,6 +504,7 @@ int serve(std::uint64_t generation, std::vector<sputnik::capability::CapabilityR
           }
           if (session.project_inputs) for (const auto &[id, value] : *session.project_inputs)
             if (!inputs->count(id)) pending_inputs.insert(id);
+          session.config_input_keys = project_config_input_keys(document);
           project->document = std::move(document);
           project->directory = directory;
           session.package_search_directory = directory.string();
@@ -576,8 +577,15 @@ int serve(std::uint64_t generation, std::vector<sputnik::capability::CapabilityR
           try {
             sputnik::runtime::RuntimeRunCancellationScope scope(token);
             sputnik::runtime::NotebookLiveScope live_scope(live.store);
-            if (message->kind == Kind::Run) {
+            // Sync may first deliver an accepted config before idle Watch or
+            // environment Apply, rather than an Inputs command. Install its
+            // explicit-Run barrier before either can dispatch automatic work.
+            // Ordinary input-only Watch/Apply requests retain their behavior.
+            const bool config_changed = std::any_of(changed_inputs.begin(), changed_inputs.end(),
+                [&](const auto &key) { return session.config_input_keys.count(key); });
+            if (message->kind == Kind::Run || (message->kind != Kind::Inputs && config_changed))
               invalidate_project_input_changes(&session, changed_inputs);
+            if (message->kind == Kind::Run) {
               evaluate_from(&session, index, force, false, false);
             }
             else if (message->kind == Kind::Watch) {

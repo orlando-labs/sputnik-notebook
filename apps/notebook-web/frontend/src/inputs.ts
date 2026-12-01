@@ -12,6 +12,7 @@ export interface CellComponent {
   image_max_height?: number
   audio_id?: string; show_waveform?: boolean
   caption?: string; shadow?: boolean; x_label?: string; y_label?: string; stroke?: string; x_min?: unknown; x_max?: unknown; y_min?: unknown; y_max?: unknown; p1?: DisplaySettings
+  x_step?: unknown; y_step?: unknown
   [key: string]: unknown
 }
 export interface CellUI { inputs: InputDefinition[]; pre: CellComponent[]; post: CellComponent[]; [key: string]: unknown }

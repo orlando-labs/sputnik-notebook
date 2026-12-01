@@ -269,12 +269,18 @@ struct NotebookPlotScene: Decodable {
     static func tickValues(low: Double, high: Double, step: Double) -> [Double] {
         let first = ceil(low / step - 1e-9), last = floor(high / step + 1e-9), count = last - first + 1
         guard count.isFinite, count >= 0, count <= 4096 else { return [] }
-        return (0..<Int(count)).map { let value = (first + Double($0)) * step; return abs(value) < step * 1e-9 ? 0 : value }
+        let tolerance = max(abs(low), abs(high)) * Double.ulpOfOne * 4
+        return (0..<Int(count)).compactMap {
+            let raw = (first + Double($0)) * step, value = abs(raw) < step * 1e-9 ? 0 : raw
+            guard value >= low - tolerance, value <= high + tolerance else { return nil }
+            return max(low, min(high, value))
+        }
     }
     func axisTicks(view: PlotViewport, frame f: CGRect, axis: String) -> (step: Double, values: [Double]) {
         let low = axis == "x" ? view.xMin : view.yMin, high = axis == "x" ? view.xMax : view.yMax
         let span = high - low, pixels = axis == "x" ? f.width : f.height
         var step = axis == "x" ? ticks?.x_step : ticks?.y_step
+        let automatic = step == nil
         if step == nil && paper == nil {
             var count = axis == "x" ? max(2, min(5, Int(pixels / 85))) : 5
             if axis == "x" && low.rounded() == low && high.rounded() == high {
@@ -290,19 +296,37 @@ struct NotebookPlotScene: Decodable {
         }
         var effective = step!
         if span / effective > 200 { effective *= pow(10, ceil(log10(span / effective / 200))) }
-        return (effective, Self.tickValues(low: low, high: high, step: effective))
+        var values = Self.tickValues(low: low, high: high, step: effective)
+        // Rounding up to a nice step can leave only one zero-anchored tick.
+        // Refine automatic steps; keep explicit spacing and label the bounds
+        // when the selected range contains fewer than two requested ticks.
+        if automatic && values.count < 2 {
+            effective /= 2
+            values = Self.tickValues(low: low, high: high, step: effective)
+        }
+        if values.count < 2 { values = Array(Set(values + [low, high])).sorted() }
+        return (effective, values)
     }
     func paperGridLines(view: PlotViewport, frame f: CGRect) -> [PlotGridLine] {
         guard paper != nil else { return [] }
         var lines: [PlotGridLine] = []
         for axis in ["x", "y"] {
-            let step = axisTicks(view: view, frame: f, axis: axis).step
+            let ticks = axisTicks(view: view, frame: f, axis: axis), step = ticks.step
+            var axisLines: [PlotGridLine] = []
             for raw in Self.tickValues(low: axis == "x" ? view.xMin : view.yMin, high: axis == "x" ? view.xMax : view.yMax, step: step / 10) {
                 var value = raw, level = abs(raw / (step / 2) - (raw / (step / 2)).rounded()) < 1e-7 ? 5 : 1
-                if abs(raw / step - (raw / step).rounded()) < 1e-7 { level = 10; value = (raw / step).rounded() * step }
+                if abs(raw / step - (raw / step).rounded()) < 1e-7 {
+                    level = 10
+                    value = max(axis == "x" ? view.xMin : view.yMin, min(axis == "x" ? view.xMax : view.yMax, (raw / step).rounded() * step))
+                }
                 let p = screenPoint(axis == "x" ? CGPoint(x: value, y: view.yMin) : CGPoint(x: view.xMin, y: value), view: view, frame: f)
-                lines.append(PlotGridLine(axis: axis, value: value, position: axis == "x" ? p.x : p.y, level: level))
+                axisLines.append(PlotGridLine(axis: axis, value: value, position: axis == "x" ? p.x : p.y, level: level))
             }
+            for value in ticks.values where !axisLines.contains(where: { $0.level == 10 && $0.value == value }) {
+                let p = screenPoint(axis == "x" ? CGPoint(x: value, y: view.yMin) : CGPoint(x: view.xMin, y: value), view: view, frame: f)
+                axisLines.append(PlotGridLine(axis: axis, value: value, position: axis == "x" ? p.x : p.y, level: 10))
+            }
+            lines += axisLines.sorted { $0.value < $1.value }
         }
         return lines
     }
@@ -374,6 +398,10 @@ struct NotebookPlotScene: Decodable {
     }
 
     func drawBackground(size: CGSize) {
+        Self.drawBackground(background: background, paper: paper, size: size)
+    }
+
+    static func drawBackground(background: String, paper: PlotPaper?, size: CGSize) {
         PlotCommand.color(background)!.setFill(); NSBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
         if let tile = paper?.tile {
             // Preserve the source raster's top-left phase and individual grain
@@ -429,13 +457,13 @@ struct NotebookPlotScene: Decodable {
             for value in xs.values {
                 let x = screenPoint(CGPoint(x: value, y: view.yMin), view: view, frame: f).x
                 if paper == nil { line(CGPoint(x: x, y: f.minY), CGPoint(x: x, y: f.maxY), NotebookPlotTypography.gridColor) }
-                label(Self.tick(value, span: xs.step), CGPoint(x: x, y: f.maxY + (typography == nil ? 9 : 12)),
+                label(Self.tick(value, span: min(xs.step, view.xMax - view.xMin)), CGPoint(x: x, y: f.maxY + (typography == nil ? 9 : 12)),
                       font: tickFont, color: textColor, align: 1)
             }
             for value in ys.values {
                 let y = screenPoint(CGPoint(x: view.xMin, y: value), view: view, frame: f).y
                 if paper == nil { line(CGPoint(x: f.minX, y: y), CGPoint(x: f.maxX, y: y), NotebookPlotTypography.gridColor) }
-                label(Self.tick(value, span: ys.step), CGPoint(x: f.minX - (typography == nil ? 8 : 12), y: y - fontSize / 2),
+                label(Self.tick(value, span: min(ys.step, view.yMax - view.yMin)), CGPoint(x: f.minX - (typography == nil ? 8 : 12), y: y - fontSize / 2),
                       font: tickFont, color: textColor, align: 2)
             }
             label(x_label, CGPoint(x: f.midX, y: f.maxY + (typography == nil ? 33 : fontSize + 24)), font: axisFont,

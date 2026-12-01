@@ -32,6 +32,12 @@ private struct NotebookImageAnnotationPresentation: Identifiable {
     let binding: NotebookImageAnnotationBinding
 }
 
+private struct NotebookImageViewerPresentation: Identifiable {
+    let id = UUID()
+    let panels: [NotebookFigurePanel]
+    let index: Int
+}
+
 struct NotebookImageView: View {
     let series: NotebookImageSeries
     let carousel: Bool
@@ -48,6 +54,7 @@ struct NotebookImageView: View {
     var annotationBinding: NotebookImageAnnotationBinding? = nil
     var shadow: Bool? = nil
     @State private var annotationEditor: NotebookImageAnnotationPresentation?
+    @State private var viewer: NotebookImageViewerPresentation?
     @State private var selection = 0
     @State private var fileError: String? = nil
     private var index: Int { max(0, min(selected ?? selection, series.images.count - 1)) }
@@ -64,7 +71,8 @@ struct NotebookImageView: View {
                             let inset: Double = (shadow ?? panel.shadow) ? 20 : 0
                             let imageWidth = min(max(1, geometry.size.width - inset), (maxImageHeight ?? .infinity) * ratio)
                             let imageHeight = min(max(1, geometry.size.height - inset), maxImageHeight ?? .infinity)
-                            Image(nsImage: image).resizable()
+                            Button { openViewer() } label: {
+                              Image(nsImage: image).resizable()
                                 .interpolation(panel.width <= 64 && panel.height <= 64 ? .none : .high)
                                 .aspectRatio(contentMode: mode == "fill" ? .fill : .fit)
                                 .frame(width: imageWidth, height: imageHeight)
@@ -72,12 +80,22 @@ struct NotebookImageView: View {
                                 .modifier(NotebookFigureShadow(enabled: shadow ?? panel.shadow))
                                 .padding((shadow ?? panel.shadow) ? 10 : 0)
                                 .frame(width: geometry.size.width, height: geometry.size.height)
-                                .accessibilityLabel(panel.caption.isEmpty ? "Image \(index + 1)" : panel.caption)
+                                .contentShape(Rectangle())
+                            }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Open image \(panel.caption.isEmpty ? String(index + 1) : panel.caption)")
+                                .help("Open image viewer")
                         } else {
                             Label("Image could not be decoded", systemImage: "exclamationmark.triangle")
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }.background(NotebookPalette.canvas).clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(alignment: .topTrailing) {
+                            Button { openViewer() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                                .buttonStyle(.bordered).controlSize(.small).padding(6)
+                                .accessibilityLabel("Open image viewer").accessibilityIdentifier("image-open-viewer")
+                                .help("Open image viewer")
+                        }
                     VStack(alignment: .leading, spacing: 8) {
                         if !panel.caption.isEmpty { Text(panel.caption).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
                         if carousel {
@@ -107,6 +125,9 @@ struct NotebookImageView: View {
         .sheet(item: $annotationEditor) { editor in
             NotebookImageAnnotatorView(panel: editor.panel, binding: editor.binding)
         }
+        .sheet(item: $viewer) { selected in
+            FigureLightbox(panels: selected.panels, initialIndex: selected.index, allowSave: allowSave)
+        }
         .onChange(of: series.images.count) { selection = max(0, min(selection, series.images.count - 1)) }
         .accessibilityIdentifier(carousel ? "notebook-image-carousel" : "notebook-image")
         .alert("Image file", isPresented: Binding(get: { fileError != nil }, set: { if !$0 { fileError = nil } })) {
@@ -117,6 +138,11 @@ struct NotebookImageView: View {
     private func choose(_ index: Int) {
         selection = index
         onSelection?(index)
+    }
+
+    private func openViewer() {
+        guard !series.images.isEmpty else { return }
+        viewer = NotebookImageViewerPresentation(panels: carousel ? series.images : [series.images[0]], index: carousel ? index : 0)
     }
 
     @ViewBuilder private var imageActions: some View {

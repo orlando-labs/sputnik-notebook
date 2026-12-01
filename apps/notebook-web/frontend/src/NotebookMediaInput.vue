@@ -9,6 +9,8 @@ import NotebookAudioRecorder from './NotebookAudioRecorder.vue'
 import NotebookImageAnnotator from './NotebookImageAnnotator.vue'
 import NotebookAudioAnnotator from './NotebookAudioAnnotator.vue'
 import NotebookCellDisplay from './NotebookCellDisplay.vue'
+import NotebookImageViewer from './NotebookImageViewer.vue'
+import type { Figure } from './rich'
 import type { CellPresentation } from './execution'
 import type { PublishedAudio } from './audio'
 import { download } from './rich'
@@ -18,6 +20,9 @@ const emit = defineEmits<{ dirty: [value: boolean] }>()
 const file = ref<HTMLInputElement>(), draft = ref<{ name: string; data: string; extension: string } | null>(null), clear = ref(false), busy = ref(false), error = ref(''), accepted = ref<{ name: string; data: string; extension: string }[]>([]), selected = ref(0), append = ref(false), recording = ref(false), annotating = ref(false)
 const audio = computed(() => ['audio_input', 'audio_annotator'].includes(props.component.kind)), image = computed(() => ['image','image_carousel'].includes(props.component.kind))
 const canEdit = computed(() => !props.disabled && (!image.value || props.component.image_allow_load === true))
+const viewing = ref<Figure[] | null>(null)
+function openImage() { const item = current.value; if (item) viewing.value = [{ id: 'media-preview', mime: item.extension === 'png' ? 'image/png' : 'image/jpeg', data: item.data, caption: item.name, width: 0, height: 0 }] }
+watch(() => props.runtime.readable, readable => { if (!readable) viewing.value = null })
 const dirty = computed(() => draft.value !== null || clear.value || recording.value || annotating.value)
 const boundAccepted = ref<{ name: string; data: string; extension: string } | null>(null)
 const current = computed(() => !props.runtime.readable || clear.value ? null : draft.value || (props.selectedAsset === undefined ? accepted.value[selected.value] : boundAccepted.value) || null)
@@ -102,7 +107,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;emit('dirty',false)})
     <p v-if="clear">Clear on Apply</p><p v-else-if="current">{{ current.name }}</p>
     <details v-if="filePreview"><summary>Text preview{{ filePreview.truncated ? ' · first 64 KiB' : '' }}</summary><pre class="media-file-preview">{{ filePreview.text }}</pre></details>
     <NotebookAudio v-if="audioAsset && !recording && !annotationOpen" :asset="audioAsset" />
-    <img v-else-if="image && current" class="media-input-image" :class="{ 'media-figure-shadow': component.shadow }" :style="component.image_max_height ? { maxHeight: component.image_max_height + 'px' } : undefined" :src="'data:image/' + (current.extension === 'png' ? 'png' : 'jpeg') + ';base64,' + current.data" :alt="current.name">
+    <template v-else-if="image && current"><img class="media-input-image image-viewer-trigger" :class="{ 'media-figure-shadow': component.shadow }" :style="component.image_max_height ? { maxHeight: component.image_max_height + 'px' } : undefined" :src="'data:image/' + (current.extension === 'png' ? 'png' : 'jpeg') + ';base64,' + current.data" :alt="current.name" @click="openImage"><button @click="openImage">Open image…</button></template>
     <NotebookAudioAnnotator v-if="component.kind === 'audio_annotator'" :component="component" :board-id="boardId" :runtime="runtime" :source-key="paths.map(p => p.path).join()" :disabled="disabled || busy || !!draft || clear" @dirty="annotating=$event" @active="annotationOpen=$event" />
     <template v-if="image && component.image_annotator"><label v-if="publishedImages.length > 1">Published image to annotate<select v-model.number="publishedIndex" aria-label="Published image to annotate"><option v-for="(item,index) in publishedImages" :key="index" :value="index">{{ index + 1 }} · {{ item.caption }}</option></select></label><p v-if="publishedImages.length" class="source-note">Annotations use the latest completed publication.</p><NotebookImageAnnotator :component="component" :board-id="boardId" :runtime="runtime" :image="annotationImage" :disabled="disabled || busy || recording || !!draft || clear || !!presentation?.active" @dirty="annotating=$event" /></template>
     <NotebookCellDisplay v-if="image && !dirty && runtime.readable && presentation?.rich.images.length" :component="{ ...component, kind: 'image', title: 'Published ' + component.title }" :presentation="presentation" :selected-asset="selectedAsset" />
@@ -112,4 +117,5 @@ onBeforeUnmount(()=>{disposed=true;generation++;emit('dirty',false)})
     <p v-if="dirty && !runtime.canApply" class="source-note">Save source changes and finish other parameter or media drafts before Apply. Wait for active work to finish.</p>
     <p v-if="error" class="source-error" role="status">{{ error }}</p>
   </section>
+  <NotebookImageViewer v-if="viewing" :images="viewing" :allow-save="component.image_allow_save !== false" @close="viewing = null" />
 </template>

@@ -1,3 +1,4 @@
+# The bootstrap image supplies build tools; copied sources rebuild Sputnik 1.1.2.
 ARG SDK_IMAGE=sputnik-release-sdk:1.1.0
 FROM ${SDK_IMAGE} AS native
 ARG BUILD_JOBS=16
@@ -6,7 +7,7 @@ ENV CXX=clang++-19 SPUTNIK_NATIVE_CXX=clang++-19 SPUTNIK_NATIVE_JOBS=8 \
 WORKDIR /src
 COPY sputnik-lang/ sputnik-lang/
 RUN make -C sputnik-lang -j${BUILD_JOBS} build/sputnik \
-    && test "$(sputnik-lang/build/sputnik --version)" = "sputnik 1.1.0"
+    && test "$(sputnik-lang/build/sputnik --version)" = "sputnik 1.1.2"
 RUN make -C sputnik-lang -j${BUILD_JOBS} test-argparser-environment
 COPY sqlite3/ sqlite3/
 COPY orm/ orm/

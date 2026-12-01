@@ -11,7 +11,13 @@ struct NotebookServerBar: View {
     @State private var bookSettings = false
     @State private var confirmForceStop = false
     private var workerTab: NotebookTab? { model.activeBoard.flatMap { model.controller(for: $0) } ?? model.activeTab }
+    @ViewBuilder
     var body: some View {
+        if let tab = workerTab {
+            NotebookLiveContent(updates: model.liveUpdates(in: tab, kind: .runtime)) { toolbar }
+        } else { toolbar }
+    }
+    private var toolbar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {

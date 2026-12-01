@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { axisTicks, drawPlot, legendLayout, paperGridLines, parseScene, plotFrame, type Viewport } from '../src/plot'
+import { axisTicks, drawPlot, legendLayout, paperGridLines, parseScene, plotFrame, tick, type Viewport } from '../src/plot'
+import { chartFigure, chartsFigure } from '../src/telemetry'
+import { displayError } from '../src/displays'
 
 function fixture() {
   return {
@@ -46,6 +48,55 @@ test('axis name keeps a bottom inset on empty charts and charts with a legend', 
     expect(noAxes.y + noAxes.height).toBe(420 - 44)
     const noName = plotFrame({ ...scene, x_label: '', legend: [] }, scene.bounds, 940, 420)
     expect(noName.y + noName.height).toBe(420 - Math.max(44, size + 24))
+  }
+})
+test('exported legends wrap long names inside the paper while preserving the plot size', () => {
+  const source = parseScene(JSON.stringify(fixture()), 480, 360)!
+  const legend = Array.from({ length: 11 }, (_, i) => ({ name: `${i} A very long class name that stays in the exported chart`, color: '#2276da' }))
+  const scene = { ...source, legend }, layout = legendLayout(scene, 280)
+  expect(layout.cells).toHaveLength(11)
+  expect(layout.cells.every(cell => cell.lines.length > 1)).toBe(true)
+  expect(layout.cells.map(cell => cell.lines.join(' '))).toEqual(legend.map(entry => entry.name))
+  const plot = plotFrame(source, source.bounds, 280, 300)
+  expect(layout.cells[0]!.x).toBe(plot.x)
+  expect(layout.height - layout.cells.at(-1)!.y).toBeGreaterThan(scene.padding)
+  expect(plotFrame(scene, scene.bounds, 280, 300 + layout.height)).toEqual(plot)
+  expect(layout.cells.every(cell => cell.x >= 16 && cell.y >= 0 && cell.y < layout.height)).toBe(true)
+})
+test('narrow axes always have at least two distinct labels with automatic and coarse explicit steps', () => {
+  const source = parseScene(JSON.stringify(fixture()), 480, 360)!
+  for (const paper of [source.paper, undefined]) for (const requested of [false, true]) {
+    const scene = { ...source, paper, ticks: { x_step: requested ? 100 : null, y_step: requested ? 100 : null } }
+    for (const view of [[0, .265, 3, .445], [1.01, 83.1, 1.09, 96.9], [-.48, -.48, -.26, -.26],
+      [1e10, 1e-8, 1e10 + .1, 1.1e-8]] as Viewport[]) {
+      const f = plotFrame(scene, view, 350, 240)
+      for (const axis of ['x', 'y'] as const) {
+        const { values, step } = axisTicks(scene, view, f, axis)
+        const low = view[axis === 'x' ? 0 : 1], high = view[axis === 'x' ? 2 : 3]
+        expect(values.length).toBeGreaterThanOrEqual(2)
+        expect(values.every(value => value >= low && value <= high)).toBe(true)
+        expect(new Set(values.map(value => tick(value, Math.min(step, high - low)))).size).toBeGreaterThanOrEqual(2)
+        if (paper) expect(paperGridLines(scene, view, f).filter(l => l.axis === axis && l.level === 10).map(l => l.value)).toEqual(values)
+      }
+    }
+  }
+})
+test('live single- and multi-series charts use validated authored X and Y tick steps', () => {
+  const chart = { id: 'loss', points: [[1, .265], [2, .445]] as [number, number][], total_points: '2' }
+  const style = { x_step: .5, y_step: .05 }
+  for (const figure of [chartFigure(chart, style)!, chartsFigure([{ chart, stroke: '#2276da' }, { chart, stroke: '#cc6600' }], style)!]) {
+    const scene = parseScene(figure.plot_scene!, figure.width, figure.height)!
+    expect(scene.ticks).toEqual(style)
+    const f = plotFrame(scene, scene.bounds, 600, 360)
+    expect(axisTicks(scene, scene.bounds, f, 'x').step).toBe(.5)
+    expect(axisTicks(scene, scene.bounds, f, 'y').step).toBe(.05)
+  }
+  for (const key of ['x_step', 'y_step']) {
+    for (const value of [0, -1, 1e-151, 1e100, '0.5', true]) {
+      expect(displayError({ id: 'loss', kind: 'live_chart', title: 'Loss', [key]: value })).toContain('tick step must be positive')
+    }
+    expect(displayError({ id: 'loss', kind: 'live_chart', title: 'Loss', [key]: .5 })).toBe('')
+    expect(displayError({ id: 'loss', kind: 'live_chart', title: 'Loss' })).toBe('')
   }
 })
 test('major paper lines and ticks agree through zoom, pan, Y direction, and aspect', () => {

@@ -63,7 +63,14 @@ the form's atomic Apply or Save Components publishes it later.
 
 Validation also runs in shared input transactions before publication, including
 direct commands and remote cell input requests. Rejected batches change no
-values. Watch readers update in graph order; Manual readers become stale.
+values. Applying a changed config marks its dependency closure stale, including
+Watch readers, and retains previous results. No reader runs during Apply. Each
+stale cell requires an explicit Run, or Run All for the sheet; ordinary input
+changes and idle Watch polling do not release this barrier. A form transaction
+containing a changed config defers all affected readers in that transaction.
+Other input controls retain their ordinary Watch behavior.
+Cross-sheet import readers are conservatively marked stale on config acceptance
+because their providers' input read sets belong to separate kernels.
 Opening, editing and importing never execute code.
 
 Accepted values retain the existing input lifetime: session state is separate
@@ -107,7 +114,10 @@ books. No runtime objects or new input wire types cross the worker boundary.
 ```
 
 `make test-notebook-config` checks all three formats, exact files, atomic Apply,
-Watch/Manual and scope isolation in both local and worker modes, plus compact
+stale-only Watch/Manual and scope isolation in both local and worker modes, plus compact
 components and modal Cancel/Reset/Undo/Apply/form staging. Previews are written
 to `build/config-editor/`. In `sputnik-lang`, `make test-config-document` covers
 syntax, scalar types, aliases, invalid input, depth limits and serialization.
+`make test-notebook-config-stale` covers transitive and cross-sheet stale barriers,
+ordinary input changes and explicit Run. `make test-notebook-config-remote`
+checks remote acceptance and prevents implicit Run of a stale import provider.

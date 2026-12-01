@@ -37,6 +37,9 @@ struct NotebookStatusView: View {
     @ObservedObject var model: NotebookModel
     let board: NotebookBoard, component: NotebookBoardComponent, tab: NotebookTab
     var body: some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab, kind: .runtime)) { display }
+    }
+    @ViewBuilder private var display: some View {
         let state = model.targetStatus(board: board, component: component, tab: tab)
         VStack(alignment: .leading, spacing: 8) {
             Label(state.title, systemImage: state.symbol).font(.headline)

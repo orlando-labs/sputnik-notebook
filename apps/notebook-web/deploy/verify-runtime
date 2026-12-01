@@ -15,7 +15,7 @@ trap 'exit 130' INT
 ! command -v python3
 ! command -v python
 ! command -v node
-test "$(/usr/local/bin/sputnik --version)" = "sputnik 1.1.0"
+test "$(/usr/local/bin/sputnik --version)" = "sputnik 1.1.2"
 export SPUTNIK_PKG_HOME="$verify_root/packages" SPUTNIK_VM_CACHE="$verify_root/vm"
 export SPUTNIK_NATIVE_RT_CACHE="$verify_root/native-runtime" SPUTNIK_NATIVE_EXT_CACHE="$verify_root/native-extensions"
 export ORBIT_ORIGIN=https://notebook.example.test ORBIT_PORT=3000

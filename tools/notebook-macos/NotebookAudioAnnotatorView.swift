@@ -38,6 +38,9 @@ struct NotebookAudioAnnotatorComponent: View {
             apply: { model.editComponentData($0, kind: "audio_annotations", board: board, component: component, completion: $1) }, classes: component.annotationClasses, transcriptPolicy: component.transcriptPolicy)
     }
     var body: some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab)) { display }
+    }
+    private var display: some View {
         VStack(alignment: .leading, spacing: 12) {
             if source == "file" {
                 NotebookAudioInputView(model: model, board: board, component: fileComponent)

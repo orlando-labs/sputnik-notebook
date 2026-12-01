@@ -442,8 +442,8 @@ button.output-source-link:hover:not(:disabled) { background: none; color: var(--
 .delta-neutral, .metric-target { color: var(--muted); }
 .delta-better { color: var(--success, #568766); }
 .delta-worse { color: var(--error); }
-.chart-series-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
-.chart-series-legend button { display: flex; gap: 6px; padding: 3px; min-height: 28px; font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
+.chart-series-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px var(--chart-legend-trailing, 56px) var(--chart-legend-bottom, 56px) var(--chart-legend-leading, 56px); }
+.chart-series-legend button { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; min-height: 28px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--series-color); text-align: left; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .chart-series-legend button > span { color: var(--series-color); }
 .chart-series-legend button[aria-pressed="false"] { opacity: .55; }
 .display-settings { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 10px; }
@@ -481,6 +481,26 @@ button.output-source-link:hover:not(:disabled) { background: none; color: var(--
 .image-viewport.image-height-limited { min-height: 0; max-height: var(--image-max-height); }
 .image-viewport.image-height-limited > img { max-height: var(--image-max-height); max-width: min(100%, var(--image-max-width)); }
 .image-viewport.image-height-limited.image-mode-fit, .image-viewport.image-height-limited.image-mode-fill { height: min(300px, var(--image-max-height)); }
+.image-viewport[role=button], .image-viewer-trigger { cursor: zoom-in; }
+.image-viewport[role=button]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.image-viewer { width: min(1400px, calc(100vw - 32px)); height: min(960px, calc(100dvh - 32px)); max-width: none; max-height: none; padding: 0; border: 1px solid var(--rule); border-radius: 10px; color: var(--ink); background: var(--surface); overflow: hidden; }
+.image-viewer[open] { display: flex; flex-direction: column; }
+.image-viewer::backdrop { background: #000a; }
+.image-viewer-header { display: flex; align-items: center; gap: 16px; padding: 12px 16px; }
+.image-viewer-header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.image-viewer-header .image-pagination { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.image-viewer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px; border-top: 1px solid var(--rule); }
+.image-viewer-tools button { font-size: 12px; min-height: 30px; padding: 4px 9px; }
+.image-viewer-tools button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface)); }
+.image-viewer-tools output { min-width: 54px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.image-viewer-viewport { position: relative; flex: 1; min-height: 80px; overflow: hidden; background: #202124; touch-action: none; cursor: grab; outline-offset: -3px; }
+.image-viewer-viewport.dragging { cursor: grabbing; }
+.image-viewer-viewport.image-viewer-light { background: #fff; }
+.image-viewer-viewport > img { position: absolute; left: 50%; top: 50%; max-width: none; max-height: none; object-fit: fill; transform-origin: center; user-select: none; }
+.image-viewer-viewport > .image-viewer-pixels { image-rendering: pixelated; }
+.image-viewer-viewport > p { padding: 24px; color: #b6b6b6; }
+.image-viewer-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; padding: 10px 16px; color: var(--muted); font-size: 11px; }
+@media (max-width: 600px) { .image-viewer { width: 100vw; height: 100dvh; border-radius: 0; } .image-viewer-header, .image-viewer-tools { padding: 8px; gap: 4px; } .image-viewer-footer { padding: 8px; } }
 
 /* Existing board documents share the native twelve-column row vocabulary. */
 .notebook-board { padding: 20px; background: var(--canvas); min-width: 0; }

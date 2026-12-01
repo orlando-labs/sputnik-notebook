@@ -35,6 +35,8 @@ export function displayError(component: CellComponent): string {
       const low = numberSetting(component[`${axis}_min`]), high = numberSetting(component[`${axis}_max`])
       for (const key of [`${axis}_min`, `${axis}_max`]) if (component[key] !== undefined && (numberSetting(component[key]) === undefined || Math.abs(numberSetting(component[key])!) >= 1e100)) return 'Axis bounds must be finite with magnitude below 1e100.'
       if (low !== undefined && high !== undefined && high - low <= Math.max(1e-100, Math.max(Math.abs(low), Math.abs(high)) * 1e-13)) return `${axis.toUpperCase()} maximum must exceed its minimum with a resolvable interval.`
+      const step = numberSetting(component[`${axis}_step`])
+      if (component[`${axis}_step`] !== undefined && (step === undefined || step < 1e-150 || step >= 1e100)) return `${axis.toUpperCase()} tick step must be positive, from 1e-150 to below 1e100, or empty for automatic spacing.`
     }
     const series = component.p1?.series || []
     if (series.length > 16 || new Set(series.map(item => item.id)).size !== series.length || series.some(item => !item.id || !bounded(item.id, 256) || !item.title || !bounded(item.title, 256) || !color(item.stroke))) return 'Use up to 16 unique series with channel IDs, titles and #RRGGBB colors.'

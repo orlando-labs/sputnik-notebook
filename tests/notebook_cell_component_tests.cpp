@@ -73,6 +73,15 @@ static void validation() {
         "cell live chart shadow survives serialization");
   auto bad_shadow = config; bad_shadow.post[2].extra["shadow"] = "\"true\"";
   rejects([&] { validate_project_cell_ui(bad_shadow, 1); }, "cell live chart shadow requires Bool");
+  config.post[2].extra["x_step"] = "0.5"; config.post[2].extra["y_step"] = "0.05";
+  validate_project_cell_ui(config, 1);
+  const auto saved_chart = parse_project_cell_ui(serialize_project_cell_ui(config)).post[2];
+  check(saved_chart.extra.at("x_step") == "0.5" && saved_chart.extra.at("y_step") == "0.05",
+        "live chart tick spacing survives serialization");
+  for (const auto *key : {"x_step", "y_step"}) for (const auto *value : {"0", "-1", "1e-151", "1e100", "true", "\"0.5\""}) {
+    auto invalid_step = config; invalid_step.post[2].extra[key] = value;
+    rejects([&] { validate_project_cell_ui(invalid_step, 1); }, "invalid chart tick step accepted");
+  }
   for (const auto &kind : {"periodic_work", "progress", "run", "action", "execution_controls", "tabs"}) {
     auto bad = config; bad.post[0].kind = kind;
     rejects([&] { validate_project_cell_ui(bad, 1); }, "unsupported cell component accepted");

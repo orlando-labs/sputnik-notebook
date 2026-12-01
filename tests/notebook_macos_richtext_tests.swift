@@ -29,6 +29,7 @@ private struct NotebookMacOSRichTextTests {
             try testNativeTables()
             try testInterpolation()
             try testMarkdownInterpolation()
+            try testPreviewRenderingCache()
             try testTableBoundaryProtection()
             try testStructuralEdgeCases()
             print("notebook macOS rich-text tests passed")
@@ -36,6 +37,22 @@ private struct NotebookMacOSRichTextTests {
             fputs("notebook macOS rich-text tests failed: \(error)\n", stderr)
             exit(1)
         }
+    }
+
+    private static func testPreviewRenderingCache() throws {
+        let cache = RichTextPreview.Coordinator()
+        let variables = [NotebookTextVariable(name: "answer", value: "42", cellID: "1", stale: false)]
+        let first = cache.render(text: "**Answer:** {{answer}}", formatting: "", markdown: true, variables: variables)
+        let decoded = cache.decoded
+        try require(cache.render(text: "**Answer:** {{answer}}", formatting: "", markdown: true, variables: variables) === first,
+                    "unchanged live ticks reuse the rendered text without parsing or interpolation")
+        let changed = cache.render(text: "**Answer:** {{answer}}", formatting: "", markdown: true,
+            variables: [.init(name: "answer", value: "43", cellID: "1", stale: true)])
+        try require(changed !== first && cache.decoded === decoded && changed.string.contains("43") && changed.string.contains("STALE"),
+                    "variable updates reuse parsed Markdown while refreshing the value and stale badge")
+        let edited = cache.render(text: "New {{answer}}", formatting: "", markdown: false, variables: variables)
+        try require(cache.decoded !== decoded && edited.string == "New 42",
+                    "changing source or render mode invalidates the preview cache")
     }
 
     private static func testMarkdownInterpolation() throws {

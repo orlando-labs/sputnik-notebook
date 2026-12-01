@@ -149,18 +149,19 @@ private struct FigureImage: View {
     }
 }
 
-private struct FigureLightbox: View {
+struct FigureLightbox: View {
     let panels: [NotebookFigurePanel]
+    let allowSave: Bool
     @State private var index: Int
-    @State private var zoom: CGFloat = 1
     @State private var error: String?
     @State private var viewport: PlotViewport?
     @State private var shareRequest = 0
     @Environment(\.dismiss) private var dismiss
 
-    init(panels: [NotebookFigurePanel], initialIndex: Int, initialViewport: PlotViewport? = nil) {
+    init(panels: [NotebookFigurePanel], initialIndex: Int, initialViewport: PlotViewport? = nil, allowSave: Bool = true) {
         self.panels = panels
-        _index = State(initialValue: initialIndex)
+        self.allowSave = allowSave
+        _index = State(initialValue: max(0, min(initialIndex, panels.count - 1)))
         _viewport = State(initialValue: initialViewport)
     }
     private var panel: NotebookFigurePanel { panels[min(index, panels.count - 1)] }
@@ -174,40 +175,28 @@ private struct FigureLightbox: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Button { index = max(0, index - 1); zoom = 1; viewport = nil } label: { Image(systemName: "chevron.left") }
+                Button { index = max(0, index - 1); viewport = nil } label: { Image(systemName: "chevron.left") }
                     .disabled(index == 0).keyboardShortcut(.leftArrow, modifiers: [])
+                    .accessibilityLabel("Previous image")
                 Text("\(NotebookFigurePanel.label(index))  \(index + 1) / \(panels.count)")
-                Button { index = min(panels.count - 1, index + 1); zoom = 1; viewport = nil } label: { Image(systemName: "chevron.right") }
+                Button { index = min(panels.count - 1, index + 1); viewport = nil } label: { Image(systemName: "chevron.right") }
                     .disabled(index == panels.count - 1).keyboardShortcut(.rightArrow, modifiers: [])
+                    .accessibilityLabel("Next image")
                 Spacer()
+                if allowSave {
+                    Button(scene == nil ? "Save original PNG…" : "Save PNG…", action: save)
+                    Button("Share…") { shareRequest += 1 }
+                }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(14).background(.regularMaterial)
             GeometryReader { geometry in
-                let aspect = CGFloat(max(1, panel.width)) / CGFloat(max(1, panel.height))
-                let fitWidth = min(geometry.size.width - 32, (geometry.size.height - 32) * aspect)
                 if let scene {
                     NotebookPlotView(scene: scene, width: panel.width, height: panel.height,
                                      viewport: $viewport, onSave: save, onShare: { shareRequest += 1 })
                         .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.white)
-                } else { ScrollView([.horizontal, .vertical]) {
-                    FigureImage(panel: panel, fullResolution: true)
-                        .frame(width: max(1, fitWidth) * zoom, height: max(1, fitWidth / aspect) * zoom)
-                        .padding(16)
-                        .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
-                }
-                .overlay(alignment: .topTrailing) {
-                    NotebookObjectMenu(title: "Figure actions") {
-                        Button("Zoom in") { zoom = min(8, zoom * 1.25) }
-                        Button("Zoom out") { zoom = max(0.25, zoom / 1.25) }
-                        Button("Fit image") { zoom = 1 }
-                        Divider()
-                        Button("Save PNG…", action: save)
-                        Button("Share…") { shareRequest += 1 }
-                    }.padding(6)
-                }
-                }
+                } else { NotebookRasterViewer(panel: panel).id(index) }
             }.background(Color(white: 0.12))
             VStack(alignment: .leading, spacing: 4) {
                 if !panel.caption.isEmpty { Text(panel.caption).textSelection(.enabled) }
@@ -217,6 +206,7 @@ private struct FigureLightbox: View {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
         }
         .frame(minWidth: 760, idealWidth: 1000, maxWidth: 1200, minHeight: 540, idealHeight: 720, maxHeight: 900)
+        .background(NotebookPalette.card)
         .background(alignment: .topTrailing) {
             FigureShareAnchor(request: shareRequest, makePanel: exportPanel).frame(width: 1, height: 1)
         }

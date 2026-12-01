@@ -65,15 +65,37 @@ export function parseScene(json: string, width: number, height: number): PlotSce
     return { ...scene, typography, ticks, paper, layers, decorations: scene.decorations.map(command) }
   } catch { return null }
 }
-export function legendLayout(scene: PlotScene, width: number) {
+export function legendLayout(scene: PlotScene, width: number, view = scene.bounds) {
   const entries = scene.legend || [], size = scene.typography?.size || 11
-  if (!entries.length) return { columns: 1, rows: 0, height: 0 }
+  if (!entries.length) return { columns: 1, rows: 0, height: 0, cells: [] }
+  const { left, right } = plotInsets(scene, view, width)
+  const available = Math.max(1, width - left - right - (scene.color_scale ? 72 : 0))
   const longest = Math.max(...entries.map(v => [...v.name].length * size * .64 + 48))
-  const columns = Math.max(1, Math.min(entries.length, Math.floor(Math.max(1, width - 32) / longest)))
+  const columns = Math.max(1, Math.min(entries.length, Math.floor(available / longest)))
   const rows = Math.ceil(entries.length / columns)
-  return { columns, rows, height: rows * (size + 13) + 16 }
+  const cellWidth = available / columns, characters = Math.max(1, Math.floor((cellWidth - 32) / (size * .64)))
+  const rowHeights = Array<number>(rows).fill(size + 13)
+  const cells = entries.map((entry, index) => {
+    const text = [...entry.name.trim()]
+    const lines: string[] = []
+    let start = 0
+    while (text.length - start > characters) {
+      let end = start + characters
+      for (let i = end; i > start; i--) if (text[i] === ' ') { end = i; break }
+      lines.push(text.slice(start, end).join('')); start = end
+      while (text[start] === ' ') start++
+    }
+    lines.push(text.slice(start).join(''))
+    const row = Math.floor(index / columns)
+    rowHeights[row] = Math.max(rowHeights[row]!, lines.length * size * 1.25 + 8)
+    return { x: left + index % columns * cellWidth, y: 0, lines }
+  })
+  const offsets = [0]
+  for (const height of rowHeights) offsets.push(offsets.at(-1)! + height)
+  cells.forEach((cell, index) => { cell.y = offsets[Math.floor(index / columns)]! })
+  return { columns, rows, height: offsets.at(-1)! + 8 + scene.padding, cells }
 }
-export function plotFrame(scene: PlotScene, view: Viewport, width: number, height: number): Frame {
+function plotInsets(scene: PlotScene, view: Viewport, width: number) {
   // Leave space for scientific/negative ticks using the scene's font metrics,
   // at the current zoom, including the centered first/last X ticks.
   let left = scene.padding, right = scene.padding, bottom = scene.padding
@@ -91,7 +113,11 @@ export function plotFrame(scene: PlotScene, view: Viewport, width: number, heigh
   }
   const available = Math.max(1, width - (scene.color_scale ? 72 : 0)), margins = available - Math.min(48, available / 2)
   if (left + right > margins) { const scale = margins / (left + right); left *= scale; right *= scale }
-  const f = { x: left, y: scene.padding + (scene.title ? 24 : 0), width: width - left - right - (scene.color_scale ? 72 : 0), height: Math.max(1, height - scene.padding - bottom - (scene.title ? 24 : 0) - legendLayout(scene, width).height) }
+  return { left, right, bottom }
+}
+export function plotFrame(scene: PlotScene, view: Viewport, width: number, height: number): Frame {
+  const { left, right, bottom } = plotInsets(scene, view, width)
+  const f = { x: left, y: scene.padding + (scene.title ? 24 : 0), width: width - left - right - (scene.color_scale ? 72 : 0), height: Math.max(1, height - scene.padding - bottom - (scene.title ? 24 : 0) - legendLayout(scene, width, view).height) }
   if (scene.aspect_equal && f.width > 0 && f.height > 0) {
     const scale = Math.min(f.width / (view[2] - view[0]), f.height / (view[3] - view[1]))
     const w = (view[2] - view[0]) * scale, h = (view[3] - view[1]) * scale
@@ -112,11 +138,14 @@ export function tick(value: number, span: number) {
 function tickValues(low: number, high: number, step: number) {
   const first = Math.ceil(low / step - 1e-9), last = Math.floor(high / step + 1e-9), count = last - first + 1
   if (!Number.isFinite(count) || count < 0 || count > 4096) return []
+  const tolerance = Math.max(Math.abs(low), Math.abs(high)) * Number.EPSILON * 4
   return Array.from({ length: count }, (_, i) => { const value = (first + i) * step; return Math.abs(value) < step * 1e-9 ? 0 : value })
+    .filter(value => value >= low - tolerance && value <= high + tolerance).map(value => Math.max(low, Math.min(high, value)))
 }
 export function axisTicks(scene: PlotScene, view: Viewport, f: Frame, axis: 'x' | 'y') {
   const low = view[axis === 'x' ? 0 : 1], high = view[axis === 'x' ? 2 : 3], span = high - low, pixels = axis === 'x' ? f.width : f.height
   let step = scene.ticks?.[axis === 'x' ? 'x_step' : 'y_step'] ?? null
+  const automatic = step === null
   if (step === null && !scene.paper) {
     let count = axis === 'x' ? Math.max(2, Math.min(5, Math.floor(pixels / 85))) : 5
     if (axis === 'x' && Number.isInteger(low) && Number.isInteger(high)) while (count > 1 && span % count !== 0) count--
@@ -131,19 +160,28 @@ export function axisTicks(scene: PlotScene, view: Viewport, f: Frame, axis: 'x' 
   // Bound work when an explicit fine grid is zoomed far out. The visible step
   // stays a power-of-ten multiple of the requested step and returns on zoom-in.
   if (span / step > 200) step *= 10 ** Math.ceil(Math.log10(span / step / 200))
-  return { step, values: tickValues(low, high, step) }
+  let values = tickValues(low, high, step)
+  if (automatic && values.length < 2) { step /= 2; values = tickValues(low, high, step) }
+  if (values.length < 2) values = [...new Set([...values, low, high])].sort((a, b) => a - b)
+  return { step, values }
 }
 export function paperGridLines(scene: PlotScene, view: Viewport, f: Frame) {
   const lines: { axis: 'x' | 'y'; value: number; position: number; level: number }[] = []
   if (!scene.paper) return lines
   for (const axis of ['x', 'y'] as const) {
-    const { step } = axisTicks(scene, view, f, axis)
+    const { step, values } = axisTicks(scene, view, f, axis)
+    const axisLines: typeof lines = []
     for (let value of tickValues(view[axis === 'x' ? 0 : 1], view[axis === 'x' ? 2 : 3], step / 10)) {
       let level = Math.abs(value / (step / 2) - Math.round(value / (step / 2))) < 1e-7 ? 5 : 1
-      if (Math.abs(value / step - Math.round(value / step)) < 1e-7) { level = 10; value = Math.round(value / step) * step }
+      if (Math.abs(value / step - Math.round(value / step)) < 1e-7) { level = 10; value = Math.max(view[axis === 'x' ? 0 : 1], Math.min(view[axis === 'x' ? 2 : 3], Math.round(value / step) * step)) }
       const p = screenPoint(axis === 'x' ? [value, view[1]] : [view[0], value], scene, view, f)
-      lines.push({ axis, value, position: p[axis === 'x' ? 0 : 1], level })
+      axisLines.push({ axis, value, position: p[axis === 'x' ? 0 : 1], level })
     }
+    for (const value of values) if (!axisLines.some(l => l.level === 10 && l.value === value)) {
+      const p = screenPoint(axis === 'x' ? [value, view[1]] : [view[0], value], scene, view, f)
+      axisLines.push({ axis, value, position: p[axis === 'x' ? 0 : 1], level: 10 })
+    }
+    lines.push(...axisLines.sort((a, b) => a.value - b.value))
   }
   return lines
 }
@@ -210,8 +248,8 @@ export function drawPlot(ctx: CanvasRenderingContext2D, scene: PlotScene, view: 
   if (scene.title) label(scene.title, [width / 2, scene.typography ? 20 : 18], scene.typography ? size * 1.625 : 20, scene.typography ? ink : '#111827', 1)
   if (scene.axes) {
     const xs = axisTicks(scene, view, f, 'x'), ys = axisTicks(scene, view, f, 'y')
-    for (const value of xs.values) { const x = screenPoint([value, view[1]], scene, view, f)[0]; if (!scene.paper) line([x, f.y], [x, f.y + f.height], '#e5e7eb'); label(tick(value, xs.step), [x, f.y + f.height + (scene.typography ? 12 : 9)], size, ink, 1, Math.min(2 * (x - 4), 2 * (width - x - 4), f.width / Math.max(1, xs.values.length - 1) - 8)) }
-    for (const value of ys.values) { const y = screenPoint([view[0], value], scene, view, f)[1]; if (!scene.paper) line([f.x, y], [f.x + f.width, y], '#e5e7eb'); label(tick(value, ys.step), [f.x - (scene.typography ? 12 : 8), y - size / 2], size, ink, 2, f.x - 12) }
+    for (const value of xs.values) { const x = screenPoint([value, view[1]], scene, view, f)[0]; if (!scene.paper) line([x, f.y], [x, f.y + f.height], '#e5e7eb'); label(tick(value, Math.min(xs.step, view[2] - view[0])), [x, f.y + f.height + (scene.typography ? 12 : 9)], size, ink, 1, Math.min(2 * (x - 4), 2 * (width - x - 4), f.width / Math.max(1, xs.values.length - 1) - 8)) }
+    for (const value of ys.values) { const y = screenPoint([view[0], value], scene, view, f)[1]; if (!scene.paper) line([f.x, y], [f.x + f.width, y], '#e5e7eb'); label(tick(value, Math.min(ys.step, view[3] - view[1])), [f.x - (scene.typography ? 12 : 8), y - size / 2], size, ink, 2, f.x - 12) }
     const axisSize = scene.typography ? size * 1.125 : 13, axisInk = scene.typography ? ink : '#374151'
     label(scene.x_label, [f.x + f.width / 2, f.y + f.height + (scene.typography ? size + 24 : 33)], axisSize, axisInk, 1)
     label(scene.y_label, [f.x, f.y - axisSize - (scene.typography ? 16 : 9)], axisSize, axisInk)
@@ -246,11 +284,10 @@ export function drawPlot(ctx: CanvasRenderingContext2D, scene: PlotScene, view: 
   ctx.restore()
   if (scene.axes) { ctx.strokeStyle = scene.typography ? '#64748b' : '#9ca3af'; ctx.lineWidth = 1; ctx.strokeRect(f.x, f.y, f.width, f.height) }
   for (const c of scene.decorations) draw(c)
-  const legend = legendLayout(scene, width), legendSize = scene.typography?.size || 11
+  const legend = legendLayout(scene, width, view), legendSize = scene.typography?.size || 11
   for (const [index, entry] of (scene.legend || []).entries()) {
-    const x = 16 + index % legend.columns * (width - 32) / legend.columns
-    const y = height - legend.height + 8 + Math.floor(index / legend.columns) * (legendSize + 13)
+    const cell = legend.cells[index]!, x = cell.x, y = height - legend.height + 8 + cell.y
     line([x, y + legendSize / 2], [x + 24, y + legendSize / 2], entry.color, 2)
-    label(entry.name, [x + 32, y], legendSize, scene.typography?.color || '#374151')
+    cell.lines.forEach((text, line) => label(text, [x + 32, y + line * legendSize * 1.25], legendSize, scene.typography?.color || '#374151'))
   }
 }

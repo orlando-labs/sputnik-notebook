@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// Evaluate live presentation builders inside their own observation boundary,
+/// so progress/log/timer updates do not invalidate the document and sidebar.
+struct NotebookLiveContent<Content: View>: View {
+    @ObservedObject var updates: NotebookLiveUpdates
+    private let content: () -> Content
+    init(updates: NotebookLiveUpdates, @ViewBuilder content: @escaping () -> Content) {
+        self.updates = updates
+        self.content = content
+    }
+    var body: some View { content() }
+}
+
 enum NotebookCellDisplayKind: String { case result, progress, figure = "plot", table, audio }
 
 /// Sheet output is an adapter to the same components placed in a board grid.
@@ -26,6 +38,10 @@ struct NotebookCellDisplay: View {
     @State private var table: NotebookTableSnapshot?
 
     var body: some View {
+        NotebookLiveContent(updates: model.liveUpdates(in: tab, cell: cell)) { display }
+    }
+
+    private var display: some View {
         Group {
             if let viewportHeight, kind != .figure && kind != .table {
                 ScrollView { content }.frame(height: viewportHeight)

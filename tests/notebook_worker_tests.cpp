@@ -122,6 +122,7 @@ static void presentation_tests() {
   CellPresentation cell;
   cell.id = 9007199254740993ULL; cell.source_revision = 17;
   cell.ok = true; cell.dirty = false; cell.result = "значение";
+  cell.config_requires_run = true;
   cell.result_format = {"{\n  :значение: [1, 2]\n}", true, true, true};
   cell.watch_epoch = 42; cell.watch_event_count = 3;
   LocalView local; local.name = "value"; local.value = "\"hello\"";
@@ -152,6 +153,7 @@ static void presentation_tests() {
   const auto bytes = encode_presentation(original);
   const auto decoded = decode_presentation(bytes);
   require(encode_presentation(decoded) == bytes, "all inert presentation fields round trip losslessly");
+  require(decoded.cells[0].config_requires_run, "explicit Config Editor Run barrier survives worker transport");
   require(decoded.cells[0].displays[0].shadow && !decoded.cells[0].displays[1].shadow, "per-figure shadow survives transport");
   require(decoded.executing_cell == cell.id, "executing cell preserves its full 64-bit identity");
   auto timed = original;
@@ -165,7 +167,18 @@ static void presentation_tests() {
   require(timed_copy.cells[0].elapsed_ms == 1234 && timed_copy.cells[0].environment_rebuild_ms == 3000 && timed_copy.cells[0].timing_running &&
           timed_copy.cells[0].stopwatches[0].elapsed_ms == 456 && !timed_copy.cells[0].stopwatches[0].done,
           "cell timing and running Stopwatch channels survive worker transport");
-  auto export_previous = bytes.substr(0, bytes.size() - original.cells[0].displays.size() * 8);
+  auto shadow_previous = bytes.substr(0, bytes.size() - original.cells.size() * 8);
+  shadow_previous.replace(8, std::string("sputnik.notebook.presentation.v20").size(), "sputnik.notebook.presentation.v19");
+  const auto shadow_copy = decode_presentation(shadow_previous);
+  require(!shadow_copy.cells[0].config_requires_run && shadow_copy.cells[0].displays[0].shadow,
+          "v19 results remain readable without Config Editor Run barriers");
+  PresentationAssembler shadow_assembler(11, 12);
+  shadow_assembler.accept({Kind::SnapshotBegin, 11, 12, {"sputnik.notebook.presentation.v19", std::to_string(shadow_previous.size())}});
+  for (std::size_t offset = 0; offset < shadow_previous.size(); offset += kPresentationChunkBytes)
+    shadow_assembler.accept({Kind::SnapshotChunk, 11, 12, {std::to_string(offset), shadow_previous.substr(offset, kPresentationChunkBytes)}});
+  require(!shadow_assembler.accept({Kind::Result, 11, 12, {"sputnik.notebook.presentation.v19"}})->cells[0].config_requires_run,
+          "v19 chunked snapshots remain readable by the current assembler");
+  auto export_previous = shadow_previous.substr(0, shadow_previous.size() - original.cells[0].displays.size() * 8);
   export_previous.replace(8, std::string("sputnik.notebook.presentation.v19").size(), "sputnik.notebook.presentation.v18");
   require(!decode_presentation(export_previous).cells[0].displays[0].shadow, "v18 results default to no shadow");
   auto module_previous = export_previous.substr(0, export_previous.size() - original.cells.size() * 24);
@@ -266,12 +279,14 @@ static void presentation_tests() {
   invalid_count.replace(invalid_count.size() - 8, 8, std::string(8, '\xff'));
   rejects([&] { decode_presentation(invalid_count); }, "invalid collection count before allocation");
   // Header is one length-prefixed string; next field is a canonical Bool.
-  malformed = bytes; malformed[8 + std::string("sputnik.notebook.presentation.v19").size() + 7] = 2;
+  malformed = bytes; malformed[8 + std::string("sputnik.notebook.presentation.v20").size() + 7] = 2;
   rejects([&] { decode_presentation(malformed); }, "invalid presentation bool");
+  malformed = bytes; malformed.back() = 2;
+  rejects([&] { decode_presentation(malformed); }, "invalid Config Editor Run barrier bool");
   const Message begin{Kind::SnapshotBegin, 11, 12,
-      {"sputnik.notebook.presentation.v19", std::to_string(bytes.size())}};
+      {"sputnik.notebook.presentation.v20", std::to_string(bytes.size())}};
   const Message chunk{Kind::SnapshotChunk, 11, 12, {"0", bytes.substr(0, kPresentationChunkBytes)}};
-  const Message end{Kind::Result, 11, 12, {"sputnik.notebook.presentation.v19"}};
+  const Message end{Kind::Result, 11, 12, {"sputnik.notebook.presentation.v20"}};
   PresentationAssembler incomplete(11, 12);
   require(!incomplete.accept(begin) && !incomplete.accept(chunk), "partial snapshot stays unpublished");
   rejects([&] { incomplete.accept(end); }, "premature Result");
@@ -374,6 +389,7 @@ static void chart_presentation_tests() {
 static void output_capture_tests() {
   Session session;
   Cell cell; cell.id = 1; cell.source = "UNSAVED SOURCE SENTINEL";
+  cell.config_requires_run = true;
   cell.formatting = "UNSAVED FORMATTING SENTINEL"; session.cells.push_back(cell);
   auto first = sputnik::runtime::RuntimeTextWriter::cell_stream("stdout");
   auto second = sputnik::runtime::RuntimeTextWriter::cell_stream("stderr");
@@ -393,6 +409,8 @@ static void output_capture_tests() {
   session.output_observer(1, nullptr, nullptr);
   require(observed == 3, "previous host observer is restored");
   const auto bytes = encode_presentation(presentation_from_session(session, {{1, 8}}, false));
+  require(decode_presentation(bytes).cells[0].config_requires_run,
+          "session Config Editor Run barrier reaches the worker presentation");
   require(bytes.find("UNSAVED") == std::string::npos, "presentation cannot overwrite source/formatting drafts");
 }
 static std::string read_file(const fs::path &path) {
@@ -789,6 +807,49 @@ static void input_process_tests(const std::string &worker) {
   process.send(Kind::Shutdown); reply(process, Kind::Result); exited(process);
   fs::remove_all(root);
 }
+static void config_dispatch_process_tests(const std::string &worker) {
+  char pattern[] = "/tmp/sputnik-worker-config-dispatch-XXXXXX";
+  const char *directory = mkdtemp(pattern); require(directory, "temporary config dispatch project");
+  const fs::path root(directory);
+  for (const auto dispatch : {Kind::Watch, Kind::Apply}) {
+    auto document = make_project_document("Config dispatch"); document.version = 2;
+    document.inputs = {{"config", "Config", "string", std::string("{\"epochs\":10}")}};
+    document.sheets[0].cells = {
+        {1, "code", "signal = 0\nKernel.watch(signal)\n70000.times: signal += 1\n"
+                    "value = notebook.config(\"config\")[:epochs]\nvalue\n", CellMode::Watch},
+        {2, "code", "value + 1\n", CellMode::Watch}};
+    document.boards = {parse_project_board(R"({"id":"config","title":"Config","sheet":"main","components":[{"id":"config","kind":"input","title":"Config","input":"config","control":{"style":"json"}}]})")};
+    const auto project = create_project(root / (dispatch == Kind::Watch ? "Watch.sputnikbook" : "Apply.sputnikbook"), document);
+    Process process; process.start(worker); reply(process, Kind::Ready);
+    process.send(Kind::Load, {project.directory.string(), ""}); finish(process);
+    process.send(Kind::Run, {"1", "1"}); reply(process, Kind::Started);
+    const auto initial = finish(process);
+    require(initial.cells[0].ok && initial.cells[0].result == "10" && initial.cells[1].result == "11",
+            "config dispatch fixture initializes its readers");
+    // The first reader deliberately overflows the idle event stream. Without
+    // the config barrier, the following Watch would rerun it during resync.
+    document.inputs[0].initial = std::string("{\"epochs\":20}");
+    process.send(Kind::Sync, {serialize_project_document(document), "0"}); finish(process);
+    if (dispatch == Kind::Apply) process.send(dispatch, {"0"});
+    else process.send(dispatch);
+    reply(process, Kind::Started);
+    const auto accepted = finish(process);
+    for (std::size_t i = 0; i < accepted.cells.size(); ++i)
+      require(accepted.cells[i].dirty && accepted.cells[i].config_requires_run &&
+                  accepted.cells[i].evaluations == initial.cells[i].evaluations,
+              "Sync followed by Watch/Apply cannot evaluate config consumers");
+    if (dispatch == Kind::Watch)
+      require(accepted.cells[0].result == "10" && accepted.cells[1].result == "11",
+              "idle Watch retains results behind the config barrier");
+    process.send(Kind::Run, {"1", "0"}); reply(process, Kind::Started);
+    const auto rerun = finish(process);
+    require(rerun.cells[0].ok && rerun.cells[0].result == "20" && !rerun.cells[0].dirty &&
+                !rerun.cells[0].config_requires_run && rerun.cells[1].dirty && rerun.cells[1].config_requires_run,
+            "explicit Run reads the synchronized config and releases only its own barrier");
+    process.send(Kind::Shutdown); reply(process, Kind::Result); exited(process);
+  }
+  fs::remove_all(root);
+}
 static void plot_process_tests(const std::string &worker, const std::string &plot_source) {
   char pattern[] = "/tmp/sputnik-worker-plots-XXXXXX";
   const char *directory = mkdtemp(pattern); require(directory, "temporary plot project");
@@ -878,6 +939,7 @@ int main(int argc, char **argv) {
   environment_process_tests(fs::absolute(argv[1]));
   foreign_environment_process_tests(fs::absolute(argv[1]));
   input_process_tests(fs::absolute(argv[1]));
+  config_dispatch_process_tests(fs::absolute(argv[1]));
   if (argc == 3) plot_process_tests(fs::absolute(argv[1]), argv[2]);
   alarm(0);
   std::cout << "notebook_worker_tests: ok\n";

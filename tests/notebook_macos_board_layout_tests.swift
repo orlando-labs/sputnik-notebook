@@ -70,6 +70,22 @@ private enum BoardLayoutTests {
         var window: NSWindow?
         defer { window?.close(); try? FileManager.default.removeItem(at: root) }
         do {
+            if let index = CommandLine.arguments.firstIndex(of: "--opening-project"),
+               CommandLine.arguments.count > index + 1 {
+                try await openingWorkspaceTest(project: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+                print("notebook macOS project opening UI test passed")
+                return
+            }
+            if CommandLine.arguments.contains("--opening") {
+                try await openingViewTests()
+                print("notebook macOS opening indicator UI tests passed")
+                return
+            }
+            try await livePresentationTests(root: root)
+            if CommandLine.arguments.contains("--live-updates") {
+                print("notebook macOS scoped live presentation UI tests passed")
+                return
+            }
             try await designerSheetTests()
             if CommandLine.arguments.contains("--designer-sheet") {
                 print("notebook macOS designer sheet tests passed")
@@ -165,6 +181,141 @@ private enum BoardLayoutTests {
         } catch {
             fputs("board layout tests failed: \(error)\n", stderr)
             exit(1)
+        }
+    }
+
+    @MainActor private static func openingWorkspaceTest(project: URL) async throws {
+        let model = NotebookModel(library: NotebookLibrary(defaults: nil, recentProjects: []))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 840),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: NotebookView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        let output = CommandLine.arguments.firstIndex(of: "--output").map { CommandLine.arguments[$0 + 1] }
+        func spinners(_ view: NSView) -> [NSProgressIndicator] {
+            (view as? NSProgressIndicator).map { [$0] } ?? view.subviews.flatMap(spinners)
+        }
+        func openingSpinners() -> [NSProgressIndicator] {
+            spinners(host).filter { $0.accessibilityLabel() == "Loading notebook" }
+        }
+        var opened = false
+        model.open(url: project) { opened = $0 }
+        try check(model.opening != nil && model.busy, "workspace begins opening immediately")
+        try await Task.sleep(nanoseconds: 80_000_000)
+        host.layoutSubtreeIfNeeded()
+        try check(model.opening != nil && openingSpinners().count == 1,
+                  "full workspace displays the opening spinner during project I/O")
+        if let output {
+            try snapshot(host, path: URL(fileURLWithPath: output).appendingPathComponent("workspace-opening.png"))
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        try check(opened && model.snapshot != nil && model.opening == nil && !model.busy,
+                  model.error ?? "workspace finishes opening without executing notebook code")
+        model.showPermissionReview = false
+        try await Task.sleep(nanoseconds: 80_000_000)
+        host.layoutSubtreeIfNeeded()
+        if let output {
+            try snapshot(host, path: URL(fileURLWithPath: output).appendingPathComponent("workspace-opened.png"))
+        }
+        try check(openingSpinners().isEmpty, "workspace removes the opening indicator after completion")
+        await withCheckedContinuation { continuation in model.shutdown { continuation.resume() } }
+    }
+
+    @MainActor private static func openingViewTests() async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        let output = CommandLine.arguments.firstIndex(of: "--output").map { CommandLine.arguments[$0 + 1] }
+        func spinners(_ view: NSView) -> [NSProgressIndicator] {
+            (view as? NSProgressIndicator).map { [$0] } ?? view.subviews.flatMap(spinners)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            for stage in [NotebookOpeningStage.reading, .decoding] {
+                let state = NotebookOpeningState(id: UUID(), name: "CIFAR — продвинутый CAM",
+                    creating: false, started: Date().addingTimeInterval(-12), stage: stage)
+                let host = NSHostingView(rootView: NotebookOpeningView(opening: state)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(NotebookPalette.canvas)
+                    .environment(\.colorScheme, scheme))
+                host.sizingOptions = []
+                window.contentView = host
+                try await Task.sleep(nanoseconds: 80_000_000)
+                host.layoutSubtreeIfNeeded()
+                try check(spinners(host).count == 1 && spinners(host)[0].isIndeterminate,
+                          "opening displays a native indeterminate activity indicator")
+                if let output {
+                    let name = "opening-\(stage.rawValue)-\(scheme == .light ? "light" : "dark").png"
+                    try snapshot(host, path: URL(fileURLWithPath: output).appendingPathComponent(name))
+                }
+            }
+        }
+    }
+
+    @MainActor private static func livePresentationTests(root: URL) async throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let model = NotebookModel()
+        let project = root.appendingPathComponent("Live.sputnikbook")
+        let opened = await withCheckedContinuation { c in model.open(url: project, create: true) { c.resume(returning: $0) } }
+        try check(opened, model.error ?? "open scoped live fixture")
+        let tab = model.activeTab!, cell = tab.cells[0]
+        model.editSource("import task\ni = 0\nwhile i < 200:\n  notebook.chart_point(\"loss\", i, i % 11)\n  notebook.progress(\"training\", i, 200, \"Training\", false)\n  i += 1\n  task.sleep(20)\nnotebook.progress(\"training\", 200, 200, \"Training\", true)\n42\n", cell: cell, tab: tab)
+        let component = NotebookBoardComponent(id: "series", kind: "live_chart", title: "Live loss", row: "chart", span: 12,
+            p1: .init(series: [.init(id: "loss", title: "Loss", stroke: "#86505f")]))
+        let board = NotebookBoard(id: "live", title: "Live updates", sheet: "main", columns: 1,
+            components: [component], rows: [.init(id: "chart", height: 380)])
+        let saved = await withCheckedContinuation { c in model.saveBoard(board) { c.resume(returning: $0) } }
+        try check(saved, model.error ?? "save live board")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: NotebookBoardView(model: model, board: board, onDesign: {}))
+        host.sizingOptions = []
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        func canvases(_ view: NSView) -> [NotebookMultiSeriesCanvasView] {
+            (view as? NotebookMultiSeriesCanvasView).map { [$0] } ?? view.subviews.flatMap(canvases)
+        }
+        var completed: Bool?
+        var maximumLivePoints: UInt64 = 0
+        do {
+            model.perform("run_all", tab: model.activeTab) { completed = $0 }
+            for _ in 0..<500 where canvases(host).first?.displayed.first?.chart.points.isEmpty != false && completed == nil {
+                try await Task.sleep(nanoseconds: 20_000_000)
+                host.layoutSubtreeIfNeeded()
+                maximumLivePoints = max(maximumLivePoints, model.liveCells.values.flatMap { $0.charts }.map(\.total_points).max() ?? 0)
+            }
+            guard let canvas = canvases(host).first, let first = canvas.displayed.first?.chart.total_points else {
+                try? snapshot(host, path: URL(fileURLWithPath: "/private/tmp/sputnik-live-ui-failure.png"))
+                throw BoardLayoutFailure(message: "scoped live signal creates the native multi-series canvas; canvases=\(canvases(host).count), maxLivePoints=\(maximumLivePoints), savedPoints=\(model.activeTab?.cells.first?.charts?.first?.total_points ?? 0), completed=\(String(describing: completed)), error=\(model.error ?? "none"), status=\(model.activeTab?.status ?? "none"), cell=\(model.activeTab?.cells.first?.result ?? "none"), bounds=\(host.bounds)")
+            }
+            var structuralUpdates = 0
+            let observation = model.objectWillChange.sink { structuralUpdates += 1 }
+            // Native charts deliberately coalesce live samples to 2 Hz.
+            // Wait for that display interval rather than asserting on a poll tick.
+            for _ in 0..<75 where canvases(host).first?.displayed.first?.chart.total_points == first && completed == nil {
+                try await Task.sleep(nanoseconds: 20_000_000)
+                host.layoutSubtreeIfNeeded()
+            }
+            observation.cancel()
+            let last = canvases(host).first?.displayed.first?.chart.total_points ?? 0
+            try check(completed == nil && last > first && structuralUpdates == 0,
+                "mounted multi-series plot advances while the document remains unchanged (points \(first) -> \(last), document updates \(structuralUpdates))")
+            model.stopExecution()
+            for _ in 0..<200 where completed == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+            try check(completed == true && !model.busy, "Stop completes the real streaming worker")
+            await withCheckedContinuation { c in model.shutdown { c.resume() } }
+            print("Scoped live UI: chart points \(first) -> \(last); document updates: \(structuralUpdates)")
+        } catch {
+            model.stopExecution(force: true)
+            for _ in 0..<200 where model.busy { try? await Task.sleep(nanoseconds: 20_000_000) }
+            await withCheckedContinuation { c in model.shutdown { c.resume() } }
+            throw error
         }
     }
 

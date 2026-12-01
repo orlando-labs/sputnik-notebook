@@ -57,7 +57,8 @@ static std::string summary(const Presentation &p) {
     first = false;
     out += "{\"id\":" + quote(std::to_string(c.id)) + ",\"source_revision\":" +
         quote(std::to_string(c.source_revision)) + ",\"ok\":" + (c.ok ? "true" : "false") +
-        ",\"dirty\":" + (c.dirty ? "true" : "false") + ",\"result\":" + quote(c.result) +
+        ",\"dirty\":" + (c.dirty ? "true" : "false") +
+        ",\"config_requires_run\":" + (c.config_requires_run ? "true" : "false") + ",\"result\":" + quote(c.result) +
         ",\"error\":" + quote(c.error) + ",\"evaluations\":" + quote(std::to_string(c.evaluations)) +
         ",\"import_reads\":[";
     for (std::size_t i = 0; i < c.import_reads.size(); ++i) {

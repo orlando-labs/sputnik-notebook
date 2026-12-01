@@ -366,6 +366,7 @@ struct NotebookBoardComponent: Codable, Identifiable {
     var x_label: String? = nil, y_label: String? = nil, stroke: String? = nil
     var y_min: Double? = nil, y_max: Double? = nil
     var x_min: Double? = nil, x_max: Double? = nil
+    var x_step: Double? = nil, y_step: Double? = nil
     var row: String? = nil
     var span: Int? = nil
     var h_align: String? = nil, v_align: String? = nil

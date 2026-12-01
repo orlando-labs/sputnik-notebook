@@ -167,6 +167,18 @@ struct NotebookChartAppearancePicker: View {
             }
             Toggle("Chart shadow", isOn: Binding(get: { component.shadow ?? false }, set: { component.shadow = $0 }))
                 .accessibilityIdentifier("live-chart-shadow")
+            HStack(alignment: .top) {
+                NotebookPlotField(title: "X tick step") {
+                    TextField("Automatic", value: $component.x_step, format: .number)
+                        .accessibilityIdentifier("live-chart-x-step")
+                }
+                NotebookPlotField(title: "Y tick step") {
+                    TextField("Automatic", value: $component.y_step, format: .number)
+                        .accessibilityIdentifier("live-chart-y-step")
+                }
+            }
+            Text("Use a positive step in axis units. Leave empty for automatic spacing.")
+                .font(.caption).foregroundStyle(NotebookPalette.muted)
         }
     }
 }
