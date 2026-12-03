@@ -11,7 +11,7 @@ RUN test -f /usr/include/curses.h || (apt-get update \
 COPY sputnik-lang/ sputnik-lang/
 RUN make -C sputnik-lang -j${BUILD_JOBS} build/sputnik build/isputnik build/vm_tests build/sputnik_ext_tests \
     && test "$(sputnik-lang/build/sputnik --version)" = "sputnik 1.1.3"
-RUN sputnik-lang/build/vm_tests && sputnik-lang/build/sputnik_ext_tests
+RUN cd sputnik-lang && build/vm_tests && build/sputnik_ext_tests
 RUN make -C sputnik-lang -j${BUILD_JOBS} test-argparser-environment
 COPY sqlite3/ sqlite3/
 COPY orm/ orm/
