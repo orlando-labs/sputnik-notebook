@@ -3,7 +3,7 @@ FROM debian:bookworm-slim AS sdk
 ARG BUILD_JOBS=12
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential clang-19 llvm-19 lld-19 pkg-config libssl-dev libarchive-dev \
-    libyaml-dev zlib1g-dev bzip2 ca-certificates curl \
+    libyaml-dev libncurses-dev zlib1g-dev bzip2 ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && ! command -v python3 && ! command -v python
 RUN curl --fail --location --retry 3 \

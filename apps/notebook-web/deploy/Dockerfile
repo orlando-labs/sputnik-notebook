@@ -5,6 +5,9 @@ ARG BUILD_JOBS=16
 ENV CXX=clang++-19 SPUTNIK_NATIVE_CXX=clang++-19 SPUTNIK_NATIVE_JOBS=8 \
     SPUTNIK_NATIVE_RT_JOBS=8 PKG_CONFIG_PATH=/opt/pcre2/lib/pkgconfig LD_LIBRARY_PATH=/opt/pcre2/lib
 WORKDIR /src
+RUN test -f /usr/include/curses.h || (apt-get update \
+    && apt-get install -y --no-install-recommends libncurses-dev \
+    && rm -rf /var/lib/apt/lists/*)
 COPY sputnik-lang/ sputnik-lang/
 RUN make -C sputnik-lang -j${BUILD_JOBS} build/sputnik build/isputnik build/vm_tests build/sputnik_ext_tests \
     && test "$(sputnik-lang/build/sputnik --version)" = "sputnik 1.1.3"
