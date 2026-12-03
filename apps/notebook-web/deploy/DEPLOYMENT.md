@@ -22,7 +22,7 @@ Use [Dockerfile](Dockerfile) with the sibling context from
 `sputnik-notebook/tools/container-context`. Build `sputnik-release-sdk:1.1.0`
 with the `sdk` target in the Notebook root Dockerfile, or reuse the verified
 bootstrap image. The web image rebuilds the copied sources, checks that
-the resulting SDK reports Sputnik 1.1.2 and requires full
+the resulting SDK reports Sputnik 1.1.3 and requires full
 native Core/web/operator binaries, runs the Sputnik public-session integration
 suite, and builds frontend assets with Node in a separate build stage. Python
 and Node are not installed in the runtime image.
