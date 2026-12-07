@@ -204,8 +204,13 @@ private struct ComponentDataFailure: Error { let message: String }
         }
         try check(!vertexVisible(4), "the last vertex starts outside the coordinate inspector viewport")
         try await AnnotationSheetTestSupport.drag(from: point(4,28), to: point(4,28), window: window)
-        try await Task.sleep(nanoseconds: 250_000_000)
-        try check(vertexVisible(4), "clicking the last vertex reveals both of its coordinate fields")
+        let revealDeadline = Date().addingTimeInterval(3)
+        while !vertexVisible(4) && Date() < revealDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+            root.layoutSubtreeIfNeeded()
+        }
+        let vertexFieldRects = fields(root).filter { $0.placeholderString?.hasPrefix("Vertex 4 ") == true }.map { $0.visibleRect }
+        try check(vertexVisible(4), "clicking the last vertex reveals both of its coordinate fields: \(vertexFieldRects)")
         try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
         try check(applied?.shapes[0].points == polygon.points, "a marker click does not move the polygon")
         if let output = option("--output"), let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
@@ -268,7 +273,7 @@ private struct ComponentDataFailure: Error { let message: String }
         try check(submitted.last?.asset == b.asset && submitted.last?.shapes[0].x == 0, "failed save cancels navigation and retains B's draft")
     }
     @MainActor static func main() {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.setActivationPolicy(.regular)
         Task { @MainActor in await runTests(); exit(0) }
         NSApplication.shared.run()
     }

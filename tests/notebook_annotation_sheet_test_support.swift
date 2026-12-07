@@ -71,11 +71,15 @@ struct AnnotationSheetTestFailure: Error { let message: String }
     static func drag(from: CGPoint, to: CGPoint, window: NSWindow) async throws {
         NSApplication.shared.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await Task.sleep(nanoseconds: 100_000_000)
-        for step in 0...8 {
-            let location = CGPoint(x: from.x + (to.x-from.x) * Double(step)/8, y: from.y + (to.y-from.y) * Double(step)/8)
-            let type: NSEvent.EventType = step == 0 ? .leftMouseDown : step == 8 ? .leftMouseUp : .leftMouseDragged
-            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: step, clickCount: 1, pressure: step == 8 ? 0 : 1) else { throw AnnotationSheetTestFailure(message: "Cannot synthesize vertex drag") }
-            NSApplication.shared.sendEvent(event); try await Task.sleep(nanoseconds: 20_000_000)
+        let steps = from == to ? 1 : 8
+        let sequence = Int(ProcessInfo.processInfo.systemUptime * 1000)
+        for step in 0...steps {
+            let progress = Double(step) / Double(steps)
+            let location = CGPoint(x: from.x + (to.x-from.x) * progress, y: from.y + (to.y-from.y) * progress)
+            let type: NSEvent.EventType = step == 0 ? .leftMouseDown : step == steps ? .leftMouseUp : .leftMouseDragged
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: sequence, clickCount: 1, pressure: step == steps ? 0 : 1) else { throw AnnotationSheetTestFailure(message: "Cannot synthesize vertex drag") }
+            NSApplication.shared.postEvent(event, atStart: false)
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
     }
     static func textViews(_ view: NSView) -> [NSTextView] { (view as? NSTextView).map { [$0] } ?? view.subviews.flatMap(textViews) }
