@@ -74,6 +74,14 @@ producing the runtime image. Docker's health check uses the persisted token
 without putting it in process arguments. Use `docker logs`, `docker inspect`
 and `docker restart sputnik-remote-core` to operate the service.
 
+On 2026-12-07, CUDA host 22176 and ROCm host 22015 moved to the 1.1.4 image at
+manifest digest `sha256:2055ccc01fb716d228fc3dad93d0b8c2d1930a72a4060bd6a69848837ed10261`.
+Both production containers passed health checks and ran a Notebook cell through
+the authenticated API. The rollout confirmed both configured NVIDIA UUIDs and
+ROCm device access, compared project revisions, run history and worker grants,
+and verified the persisted tokens. Each host retains its state backup and
+previous container for rollback.
+
 The 20261120 image at manifest digest
 `sha256:1fbc1ac2d65f9612a615577c81266f1d86d1835b4ab03ace4ad4ebe5e146571b`
 was deployed to CUDA host 22176 and ROCm host 22015. The
