@@ -29,11 +29,11 @@ function journal(key: string, value?: Command | null): Promise<Command | null> {
     }
   })
 }
-export function useMediaInputs(account: string, project: string, revision: () => string, version: () => string, confirmed: () => Promise<void>, guest = false) {
+export function useMediaInputs(account: string, project: string, revision: () => string, version: () => string, confirmed: (operation?: MediaEdit['operation']) => Promise<void>, guest = false) {
   const key = `${account}:${project}`, base = `/api/projects/${encodeURIComponent(project)}/media-inputs`
   const pending = ref<Command | null>(null), busy = ref(false), checking = ref(false), unknown = ref(false), error = ref(''), ready = ref(false)
   let disposed = false
-  async function complete() { if (!guest) await journal(key, null); pending.value = null; unknown.value = false; error.value = ''; if (!disposed) await confirmed() }
+  async function complete() { const operation=pending.value?.operation; if (!guest) await journal(key, null); pending.value = null; unknown.value = false; error.value = ''; if (!disposed) await confirmed(operation) }
   async function check() {
     if (!pending.value || checking.value) return
     checking.value = true

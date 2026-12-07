@@ -955,6 +955,15 @@ button.output-source-link:hover:not(:disabled) { background: none; color: var(--
 .annotation-inspector label, .annotation-class-setting label { display: flex; flex-direction: column; gap: 4px; }
 .annotation-coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .annotation-coordinates input, .annotation-inspector select, .annotation-inspector input { width: 100%; min-width: 0; }
+.annotation-vertices { display: grid; gap: 12px; max-height: 36vh; overflow: auto; }
+.annotation-vertices > div { padding: 8px 6px; border-bottom: 1px solid var(--rule); }
+.annotation-vertices > div.focused { background: #e4ac4124; outline: 2px solid #e4ac41; outline-offset: -2px; border-radius: 6px; }
+.annotation-vertices button { margin: 6px 6px 0 0; }
+.annotation-scroll svg .polygon-preview { fill: #e4ac41; stroke: #e4ac41; }
+.annotation-scroll svg .vertex-handles { fill: #fff; stroke: #e4ac41; stroke-width: 2px; }
+.annotation-scroll svg .vertex-handles circle { cursor: grab; }
+.annotation-scroll svg .vertex-handles circle.focused { fill: #e4ac41; }
+.annotation-scroll svg .vertex-handles.dragging circle { cursor: grabbing; }
 .annotation-region-class label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; }
 .annotation-region-class input[type="checkbox"] { width: auto; }
 .annotation-class-setting, .annotation-attribute-setting { margin-block: 8px; padding: 8px; border: 1px solid var(--rule); border-radius: 6px; }

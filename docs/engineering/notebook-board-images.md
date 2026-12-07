@@ -113,6 +113,39 @@ rejects fractional coordinates and sizes. Undo/Redo, JSON export and Apply use
 the same pixel-aligned draft. Legacy fractional annotations remain available for
 review: opening the editor snaps them to pixels, and consumers read null until
 the corrected draft is applied.
+
+**Polygon · segmentation** adds a closed contour alongside points and bounding
+boxes in both the macOS and web annotation editors. Click each vertex, then click
+the first vertex again or choose **Finish polygon**. **Undo** removes the last
+unfinished vertex; **Cancel polygon** discards the unfinished contour. Finish or
+cancel the contour before Apply or JSON export. Changing tools cancels the
+unfinished contour. A completed polygon supports the same title, classes,
+attributes, Undo/Redo, deletion and image identity checks as a rectangle.
+
+The inspector edits each vertex's X/Y and can insert or delete vertices. Polygon
+vertices lie on whole pixel boundaries (including the image's right/bottom
+boundary), with 3–512 distinct vertices per contour. Concave contours and either
+winding order are supported. Zero-area, overlapping and self-intersecting contours
+are rejected by the editor and backend. The existing limit of 500 shapes and
+256 KiB of annotation JSON still applies. Multiple disconnected regions can use
+separate polygons with the same class. Holes and raster brush masks are not
+part of this polygon format.
+
+The version 1 JSON adds `kind: "polygon"` and an ordered `points` array; the first
+vertex is not repeated at the end. `x`, `y`, `width` and `height` hold the polygon's
+computed bounding box. Existing `point` and `rect` records are unchanged:
+
+```json
+{"id":"segment-1","kind":"polygon","label":"object",
+ "x":2,"y":1,"width":8,"height":7,
+ "points":[{"x":2,"y":1},{"x":10,"y":1},{"x":8,"y":8}],
+ "classes":[],"attributes":{}}
+```
+
+Read contours from `notebook.annotations("labels")["shapes"]`, where `labels`
+is the component's annotation channel. Polygon records expose `points` directly;
+Apply persists them without running code, and the next Run receives the accepted
+snapshot. The channel's image and schema must still match.
 `make test-notebook-component-data` checks viewport transforms and edits the
 native coordinate fields before verifying the accepted backend snapshot.
 
@@ -132,3 +165,46 @@ the first was validation #2294 (true 9, predicted 6, confidence 61.2%, loss
 6.6543). Native event tests exercised Next/Previous, both caption levels,
 JPEG publication and image resizing. The preview is saved as
 `build/image-components/mnist-worst-10.png`.
+
+**Multiple image samples.** Image Carousel opens the whole visible collection in
+Image Annotator. Previous sample, Next sample and the Sample picker switch inside
+the editor; the current source caption and dimensions identify the selected image.
+Switching saves valid edits before moving. An unfinished polygon, invalid coordinates
+or a rejected save keeps the current draft and cancels navigation. Apply saves the
+current frame and closes the editor. Discard affects only its unsaved draft; samples
+already saved while navigating remain accepted. Undo/Redo and the viewport restart
+for each selected frame.
+
+Annotations are stored by SHA-256 asset identity rather than carousel position.
+The version1 root remains the last accepted image for existing notebook consumers;
+its optional `frames` array contains the other accepted image documents, without
+nesting or duplicate assets. `notebook.annotations("labels")` exposes the same root
+and archive. Each frame has its own source dimensions, shapes and schema snapshot.
+One collection supports up to 64 samples within the existing combined 256 KiB
+annotation limit. Updating one frame preserves the others; reorder does not retarget
+labels. New edits are checked against the current image collection, while unavailable
+repair drafts are never attached to a different asset.
+
+**Dragging segment vertices.** Select an existing polygon in the region list.
+Its vertex handles can be dragged on the canvas, including while the Polygon tool
+is selected when no new contour is in progress. Native Pan always pans the image;
+handles are not moved in that mode. Each position snaps to the nearest whole
+source-pixel boundary, including the right/bottom image boundaries, after applying
+the inverse zoom/pan/scroll transform. Handle size and native hit radius are in
+screen points, so zooming does not enlarge the interaction target in source pixels.
+
+The contour previews the snapped position during the gesture. Releasing commits
+one Undo/Redo step and recomputes the bounding box; a move that creates duplicate
+vertices, overlapping edges, zero area or self-intersection is cancelled, preserving
+the last valid contour. A cancelled pointer or stale web source does not commit a
+partial move. Apply and sample navigation are blocked while a vertex is being
+dragged. The existing pixel-coordinate inspector remains available for exact edits.
+
+Clicking a vertex handle reveals its coordinate editor and highlights that row and
+the corresponding handle until another vertex is selected. Repeated clicks reveal
+the same row again after manual scrolling. This is a selection action: a click
+does not move the contour or create an Undo step. A drag starts after three screen
+points of pointer movement. The native inspector scrolls independently; the web
+editor keeps the image still during a drag and reveals any outer scroll container
+after release. Vertex selection resets when changing sample or shape, or changing
+the number of vertices.

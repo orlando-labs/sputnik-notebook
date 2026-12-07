@@ -1,6 +1,7 @@
 #include "tools/isputnik/tabs.h"
 #include "runtime/notebook_image.h"
 #include "runtime/audio.h"
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <unistd.h>
@@ -62,6 +63,35 @@ int main() {
     tabs.edit_component_data({"data", "image", "annotations", point});
     point.replace(point.find("\"x\":1"), 5, "\"x\":1.5");
     rejects([&]{ tabs.edit_component_data({"data", "image", "annotations", point}); });
+    auto polygon_json = [&](const std::vector<std::pair<double,double>> &points) {
+      std::string json = labels.substr(0, labels.find("\"shapes\"")) + R"("shapes":[{"id":"mask","kind":"polygon","label":"segment","x":0,"y":0,"width":32,"height":16,"points":[)";
+      for (std::size_t i = 0; i < points.size(); ++i) {
+        if (i) json += ",";
+        json += "{\"x\":" + std::to_string(points[i].first) + ",\"y\":" + std::to_string(points[i].second) + "}";
+      }
+      return json + "]}]}";
+    };
+    const std::vector<std::pair<double,double>> contour{{0,0},{32,0},{32,16},{16,8},{0,16}};
+    const auto polygon = polygon_json(contour);
+    tabs.edit_component_data({"data", "image", "annotations", polygon});
+    {
+      ProjectTabs reopenedPolygon(load_project(root / "Data.sputnikbook"));
+      check(std::get<std::string>(reopenedPolygon.inputs().at(notebook_component_data_key("annotations", "labels"))) == polygon, "concave segmentation and boundary vertices survive reopen");
+    }
+    session.cells[0].source = "notebook.annotations(\"labels\")[\"shapes\"][0][\"points\"][1][\"x\"] == 32\n";
+    evaluate_from(&session, 0, true, false, false);
+    check(session.cells[0].ok && session.cells[0].result == "true", "segmentation vertices reach notebook code");
+    auto reversed = contour; std::reverse(reversed.begin(), reversed.end());
+    tabs.edit_component_data({"data", "image", "annotations", polygon_json(reversed)});
+    for (const auto &vertices : std::vector<std::vector<std::pair<double,double>>>{
+      {}, {{0,0},{32,0}}, {{0,0},{16,8},{32,16}}, {{0,0},{32,16},{32,0},{0,8}},
+      {{0,0},{32,0},{16,0},{16,16},{0,16}}, {{0,0},{33,0},{32,16},{0,16}},
+      {{0,0},{31.5,0},{32,16},{0,16}}, {{0,0},{32,0},{32,16},{0,16},{0,0}},
+      std::vector<std::pair<double,double>>(513, {0,0})}) {
+      rejects([&]{ tabs.edit_component_data({"data", "image", "annotations", polygon_json(vertices)}); });
+    }
+    auto mismatched = polygon; mismatched.replace(mismatched.find("\"width\":32,\"height\":16,\"points\""), 10, "\"width\":31");
+    rejects([&]{ tabs.edit_component_data({"data", "image", "annotations", mismatched}); });
     tabs.edit_component_data({"data", "image", "annotations", labels});
     const auto schema = std::string(R"([{"id":"object","title":"Object","attributes":[{"id":"type","title":"Type","type":"choice","options":["A","B"]}]}])");
     auto configured = tabs.project().document.boards[0]; configured.components[1].extra["annotation_classes"] = schema; tabs.save_board(configured);
@@ -98,6 +128,42 @@ int main() {
     check(session.cells[0].ok && session.cells[0].result.find(notebook_asset_id(audio_wav("AA", "s16le", 8000, 1))) != std::string::npos, "PCM AudioTrack identity matches exported WAV bytes");
     ProjectTabs reopened(load_project(root / "Data.sputnikbook"));
     check(std::get<std::string>(reopened.inputs().at(notebook_component_data_key("annotations", "labels"))) == "null", "cleared labels stay cleared on reopen");
-    std::cout << "Component data passed: typed stable keys, immutable snapshots, inert Apply/Clear, source identities, annotations, bounds and reopen\n";
+    {
+      auto multi_doc = doc; multi_doc.boards[0].components[1].kind = "image_carousel";
+      ProjectTabs multi(create_project(root / "Multi.sputnikbook", multi_doc));
+      NotebookDisplay a = image, b = image;
+      a.bytes = notebook_pixels_png(std::string(32*16, '\x20'), 32, 16, 1);
+      b.bytes = notebook_pixels_png(std::string(32*16, '\x90'), 32, 16, 1);
+      multi.edit_images({"data", "image", "Two independent samples", 0, {a,b}});
+      auto sample = [&](const NotebookDisplay &frame, const std::string &title) {
+        return "{\"version\":1,\"asset\":\"" + notebook_asset_id(frame.bytes) + "\",\"channel\":\"frame\",\"width\":32,\"height\":16,\"shapes\":[{\"id\":\"region\",\"kind\":\"polygon\",\"label\":\"" + title + "\",\"x\":0,\"y\":0,\"width\":32,\"height\":16,\"points\":[{\"x\":0,\"y\":0},{\"x\":32,\"y\":0},{\"x\":16,\"y\":16}]}]}";
+      };
+      const auto a_labels = sample(a,"A"), b_labels = sample(b,"B");
+      multi.edit_component_data({"data","image","annotations",a_labels});
+      multi.edit_component_data({"data","image","annotations",b_labels});
+      const auto key = notebook_component_data_key("annotations","labels");
+      const auto both = std::get<std::string>(multi.inputs().at(key));
+      check(both.find(notebook_asset_id(a.bytes)) != std::string::npos && both.find(notebook_asset_id(b.bytes)) != std::string::npos, "saving B preserves A by asset identity");
+      auto &read = multi.tabs()[0]->session;
+      read.cells[0].source = "notebook.annotations(\"labels\")[\"frames\"][0][\"shapes\"][0][\"label\"] == \"A\"\n";
+      evaluate_from(&read,0,true,false,false);
+      check(read.cells[0].ok && read.cells[0].result == "true", "all sample annotations reach ordinary notebook code");
+      ProjectTabs reopened_multi(load_project(root / "Multi.sputnikbook"));
+      check(std::get<std::string>(reopened_multi.inputs().at(key)) == both, "all samples survive reopen");
+      multi.edit_component_data({"data","image","annotations",sample(a,"A edited")});
+      auto revised = std::get<std::string>(multi.inputs().at(key));
+      check(revised.find("A edited") != std::string::npos && revised.find("\"label\":\"B\"") != std::string::npos && revised.find("\"label\":\"A\"") == std::string::npos, "editing A replaces only A");
+      multi.edit_images({"data","image","Reordered",1,{b,a}});
+      check(std::get<std::string>(multi.inputs().at(key)).find("A edited") != std::string::npos, "reordering does not reassign sample labels");
+      rejects([&]{multi.edit_component_data({"data","image","annotations",both});});
+      multi.edit_images({"data","image","Retained B",0,{b}});
+      revised = std::get<std::string>(multi.inputs().at(key));
+      check(revised.find(notebook_asset_id(a.bytes)) == std::string::npos && revised.find(notebook_asset_id(b.bytes)) != std::string::npos, "removing A keeps B annotations");
+      rejects([&]{multi.edit_component_data({"data","image","annotations",a_labels});});
+      auto duplicate = a_labels; duplicate.pop_back(); duplicate += ",\"frames\":[" + a_labels + "]}";
+      rejects([&]{validate_project_component_data("annotations",duplicate);});
+      check(both.find("\"label\":\"A\"") != std::string::npos, "earlier accepted snapshots remain immutable");
+    }
+    std::cout << "Component data passed: typed stable keys, immutable snapshots, inert Apply/Clear, source identities, annotations, bounds, per-asset samples and reopen\n";
   } catch (const std::exception &e) { std::cerr << "Component data failed: " << e.what() << '\n'; return 1; }
 }

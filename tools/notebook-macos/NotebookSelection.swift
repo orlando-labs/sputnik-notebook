@@ -94,7 +94,9 @@ struct NotebookImageAnnotations: Codable, Equatable {
     let width: Int, height: Int
     var shapes: [Shape]
     var classes: [NotebookAnnotationClass]? = nil
+    var frames: [NotebookImageAnnotations]? = nil
     struct Shape: Codable, Identifiable, Equatable {
+        struct Vertex: Codable, Equatable, Hashable { var x: Double, y: Double }
         var id: String
         var kind: String
         var label: String
@@ -102,6 +104,46 @@ struct NotebookImageAnnotations: Codable, Equatable {
         var width: Double? = nil, height: Double? = nil
         var classes: [String]? = nil
         var attributes: [String: [String: NotebookTableValue]]? = nil
+        var points: [Vertex]? = nil
+
+        mutating func updatePolygonBounds() {
+            guard kind == "polygon", let points, !points.isEmpty else { return }
+            x = points.map(\.x).min()!; y = points.map(\.y).min()!
+            width = points.map(\.x).max()! - x; height = points.map(\.y).max()! - y
+        }
+        func movingVertex(_ index: Int, to point: CGPoint, width: Int, height: Int) -> Self? {
+            guard kind == "polygon", points?.indices.contains(index) == true, point.x.isFinite, point.y.isFinite else { return nil }
+            var result = self
+            result.points![index] = Vertex(x: max(0, min(Double(width), point.x.rounded())), y: max(0, min(Double(height), point.y.rounded())))
+            result.updatePolygonBounds()
+            return result
+        }
+        static func polygonError(_ points: [Vertex], width: Int, height: Int) -> String? {
+            guard (3...512).contains(points.count) else { return "Polygons need 3 to 512 vertices." }
+            guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.x.rounded() == $0.x && $0.y.rounded() == $0.y && $0.x >= 0 && $0.y >= 0 && $0.x <= Double(width) && $0.y <= Double(height) }) else { return "Polygon vertices must be whole pixel boundaries inside the image." }
+            guard Set(points).count == points.count else { return "Polygon vertices must be distinct." }
+            func cross(_ a: Vertex, _ b: Vertex, _ c: Vertex) -> Double { (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x) }
+            func on(_ a: Vertex, _ b: Vertex, _ p: Vertex) -> Bool { cross(a,b,p) == 0 && p.x >= min(a.x,b.x) && p.x <= max(a.x,b.x) && p.y >= min(a.y,b.y) && p.y <= max(a.y,b.y) }
+            var area = 0.0
+            for i in points.indices {
+                let a = points[i], b = points[(i+1)%points.count], previous = points[(i+points.count-1)%points.count]
+                area += a.x*b.y-b.x*a.y
+                if cross(previous,a,b) == 0 && (previous.x-a.x)*(b.x-a.x)+(previous.y-a.y)*(b.y-a.y) > 0 { return "Polygon edges must not overlap." }
+                for j in (i+2)..<max(i+2, points.count) {
+                    if i == 0 && j+1 == points.count { continue }
+                    let c = points[j], d = points[(j+1)%points.count]
+                    if (cross(a,b,c)*cross(a,b,d) < 0 && cross(c,d,a)*cross(c,d,b) < 0) || on(a,b,c) || on(a,b,d) || on(c,d,a) || on(c,d,b) { return "Polygon edges must not intersect." }
+                }
+            }
+            return area == 0 ? "Polygons need a nonzero area." : nil
+        }
+        static func polygon(label: String, points: [Vertex], width: Int, height: Int) -> Self? {
+            guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
+            let snapped = points.map { Vertex(x: max(0, min(Double(width), $0.x.rounded())), y: max(0, min(Double(height), $0.y.rounded()))) }
+            guard polygonError(snapped, width: width, height: height) == nil else { return nil }
+            var shape = Self(id: UUID().uuidString, kind: "polygon", label: label, x: 0, y: 0, points: snapped)
+            shape.updatePolygonBounds(); return shape
+        }
 
         /// Points address pixels; rectangle corners address pixel boundaries.
         static func drawn(kind: String, label: String, from start: CGPoint, to end: CGPoint, width: Int, height: Int) -> Self? {
@@ -110,6 +152,7 @@ struct NotebookImageAnnotations: Codable, Equatable {
                     x: max(0, min(Double(width - 1), floor(start.x))),
                     y: max(0, min(Double(height - 1), floor(start.y))))
             }
+            guard kind == "rect" else { return nil }
             let x1 = max(0, min(Double(width), start.x.rounded())), y1 = max(0, min(Double(height), start.y.rounded()))
             let x2 = max(0, min(Double(width), end.x.rounded())), y2 = max(0, min(Double(height), end.y.rounded()))
             guard x1 != x2, y1 != y2 else { return nil }
@@ -123,6 +166,9 @@ struct NotebookImageAnnotations: Codable, Equatable {
             if kind == "point" {
                 shape.x = max(0, min(Double(imageWidth - 1), floor(x)))
                 shape.y = max(0, min(Double(imageHeight - 1), floor(y)))
+            } else if kind == "polygon" {
+                shape.points = points?.map { Vertex(x: max(0, min(Double(imageWidth), $0.x.rounded())), y: max(0, min(Double(imageHeight), $0.y.rounded()))) }
+                shape.updatePolygonBounds()
             } else {
                 shape.x = max(0, min(Double(imageWidth - 1), x.rounded()))
                 shape.y = max(0, min(Double(imageHeight - 1), y.rounded()))
@@ -134,6 +180,11 @@ struct NotebookImageAnnotations: Codable, Equatable {
     }
     func matches(_ panel: NotebookFigurePanel) -> Bool {
         asset == notebookAssetID(panel.data) && width == panel.width && height == panel.height
+    }
+    func sample(matching panel: NotebookFigurePanel) -> Self? {
+        var result = matches(panel) ? self : frames?.first(where: { $0.matches(panel) })
+        result?.frames = nil
+        return result
     }
 }
 
@@ -200,6 +251,15 @@ struct NotebookImageAnnotationViewport: Equatable {
     }
     static func sourcePoint(_ point: CGPoint, rect: CGRect, width: Int, height: Int) -> CGPoint {
         CGPoint(x: max(0, min(Double(width), (point.x - rect.minX) / rect.width * Double(width))), y: max(0, min(Double(height), (point.y - rect.minY) / rect.height * Double(height))))
+    }
+    static func vertexIndex(at point: CGPoint, points: [NotebookImageAnnotations.Shape.Vertex], rect: CGRect, width: Int, height: Int, radius: Double = 8) -> Int? {
+        var nearest: Int?, distance = radius
+        for (index, vertex) in points.enumerated() {
+            let x = rect.minX + vertex.x / Double(width) * rect.width, y = rect.minY + vertex.y / Double(height) * rect.height
+            let d = hypot(point.x - x, point.y - y)
+            if d <= distance { nearest = index; distance = d }
+        }
+        return nearest
     }
 }
 

@@ -15,7 +15,7 @@ try {
  const {RecordingPCM}=await import('file://'+path.join(root,'audio-recording.mjs'))
  const {wavPCM}=await import('file://'+path.join(root,'audio.mjs'))
  const {parseDocumentJSON}=await import('file://'+path.join(root,'document-json.mjs'))
- const {drawnShape,annotationError,annotationClassesError}=await import('file://'+path.join(root,'image-annotations.mjs'))
+ const {drawnShape,drawnPolygon,movedPolygonVertex,polygonBounds,polygonError,annotationError,annotationClassesError,annotationSample}=await import('file://'+path.join(root,'image-annotations.mjs'))
  globalThis.crypto ||= webcrypto
  const recorder=new RecordingPCM(48000);recorder.append(new Float32Array([-2,-.5,0,.5,2,0]),2,3)
  const wav=wavPCM(recorder.wav());assert.equal(wav.frames,3);assert.equal(wav.channels,2);assert.equal(wav.rate,48000);assert.equal(new DataView(wav.bytes.buffer,wav.bytes.byteOffset).getInt16(0,true),-32768);assert.equal(recorder.clipped,true)
@@ -34,5 +34,29 @@ try {
  assert.equal(annotationClassesError(defs),'');assert.ok(annotationClassesError([...defs,...defs]));assert.ok(annotationClassesError([{id:'x',title:'X',attributes:[{id:'c',title:'C',type:'choice',options:[]}]}]))
  const annotations={version:1,asset:'a'.repeat(64),channel:'image',width:10,height:20,classes:defs,shapes:[{id:'region',kind:'rect',label:'',x:1,y:2,width:3,height:4,classes:['object'],attributes:{object:{count:parseDocumentJSON('9223372036854775807')}}}]}
  assert.equal(annotationError(annotations),'');assert.ok(annotationError({...annotations,shapes:[{...annotations.shapes[0],x:.5}]}));assert.ok(annotationError({...annotations,shapes:[{...annotations.shapes[0],width:11}]}));assert.ok(annotationError({...annotations,shapes:[{...annotations.shapes[0],classes:['unknown']}]}));assert.ok(annotationError({...annotations,shapes:[{...annotations.shapes[0],attributes:{object:{count:Infinity}}}]}))
- console.log('PASS bounded PCM16/WAV, clipping, invalid samples, worklet stop/30-second cap, exact source-pixel geometry, schema/attributes/Int64 and annotation bounds')
+ const vertices=[{x:0,y:0},{x:10,y:0},{x:10,y:20},{x:5,y:10},{x:0,y:20}]
+ const polygon=drawnPolygon(vertices,10,20)
+ const moved=movedPolygonVertex(polygon,0,{x:2.49,y:3.6},10,20)
+ assert.deepEqual(moved.points[0],{x:2,y:4});assert.equal(moved.id,polygon.id);assert.deepEqual(polygon.points,vertices)
+ assert.deepEqual(movedPolygonVertex(polygon,0,{x:-10,y:30},10,20).points[0],{x:0,y:20})
+ assert.equal(movedPolygonVertex(polygon,99,{x:0,y:0},10,20),null)
+ assert.equal(movedPolygonVertex(polygon,0,{x:NaN,y:0},10,20),null)
+ assert.deepEqual(polygon.points,vertices);assert.deepEqual(polygonBounds(vertices),{x:0,y:0,width:10,height:20})
+ assert.equal(annotationError({...annotations,shapes:[annotations.shapes[0],polygon]}),'')
+ assert.equal(polygonError([...vertices].reverse(),10,20),'')
+ assert.deepEqual(drawnPolygon([{x:.1,y:.1},{x:9.9,y:.1},{x:9.9,y:19.9}],10,20).points,[{x:0,y:0},{x:10,y:0},{x:10,y:20}])
+ for(const points of [undefined,[],vertices.slice(0,2),[...vertices,vertices[0]],Array(513).fill(vertices[0]),[{x:0,y:0},{x:1,y:1},{x:2,y:2}],[{x:0,y:0},{x:10,y:20},{x:10,y:0},{x:0,y:10}],[{x:0,y:0},{x:10,y:0},{x:5,y:0},{x:5,y:10}],[{x:0,y:0},{x:11,y:0},{x:0,y:10}],[{x:0,y:0},{x:1.5,y:0},{x:0,y:10}],[{x:0,y:0},{x:null,y:0},{x:0,y:10}]]){
+  assert.ok(polygonError(points,10,20));assert.ok(annotationError({...annotations,shapes:[{...polygon,points}]}))
+ }
+ assert.ok(annotationError({...annotations,shapes:[{...polygon,width:9}]}));assert.equal(drawnPolygon([{x:NaN,y:0}],10,20),null)
+ const other={...annotations,asset:'b'.repeat(64),shapes:[polygon]}
+ const collection={...annotations,frames:[other]}
+ assert.equal(annotationError(collection),'')
+ assert.equal(annotationSample(collection,other.asset).shapes[0].kind,'polygon')
+ assert.equal(annotationSample(collection,annotations.asset).frames,undefined)
+ assert.equal(annotationSample(collection,'c'.repeat(64)),undefined)
+ assert.ok(annotationError({...annotations,frames:[annotations]}))
+ assert.ok(annotationError({...annotations,frames:[{...other,channel:'other'}]}))
+ assert.ok(annotationError({...annotations,frames:[{...other,frames:[]}]}))
+ console.log('PASS bounded PCM16/WAV, clipping, invalid samples, worklet stop/30-second cap, exact source-pixel geometry, schema/attributes/Int64, per-asset samples and annotation bounds')
 }finally{await rm(root,{recursive:true,force:true})}

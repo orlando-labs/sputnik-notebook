@@ -28,7 +28,8 @@ struct NotebookImageLayout: Layout {
 
 private struct NotebookImageAnnotationPresentation: Identifiable {
     let id = UUID()
-    let panel: NotebookFigurePanel
+    let panels: [NotebookFigurePanel]
+    let index: Int
     let binding: NotebookImageAnnotationBinding
 }
 
@@ -123,7 +124,7 @@ struct NotebookImageView: View {
             }
         }
         .sheet(item: $annotationEditor) { editor in
-            NotebookImageAnnotatorView(panel: editor.panel, binding: editor.binding)
+            NotebookImageAnnotatorView(panels: editor.panels, index: editor.index, binding: editor.binding)
         }
         .sheet(item: $viewer) { selected in
             FigureLightbox(panels: selected.panels, initialIndex: selected.index, allowSave: allowSave)
@@ -149,9 +150,9 @@ struct NotebookImageView: View {
         if allowSave || allowLoad || annotationBinding != nil {
             HStack(spacing: 10) {
                 if let annotationBinding {
-                    Button("Annotate…", systemImage: "pencil.tip.crop.circle") { annotationEditor = .init(panel: series.images[carousel ? index : 0], binding: annotationBinding) }
+                    Button("Annotate…", systemImage: "pencil.tip.crop.circle") { annotationEditor = .init(panels: carousel ? series.images : [series.images[0]], index: carousel ? index : 0, binding: annotationBinding) }
                         .disabled(series.images.isEmpty || annotationBinding.disabled).accessibilityIdentifier("image-annotate")
-                    if let annotations = annotationBinding.accepted, !series.images.isEmpty, annotations.matches(series.images[carousel ? index : 0]) {
+                    if !series.images.isEmpty, let annotations = annotationBinding.accepted?.sample(matching: series.images[carousel ? index : 0]) {
                         Text("\(annotations.shapes.count) labels").font(.caption)
                     }
                 }

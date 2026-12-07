@@ -25,6 +25,24 @@ struct AnnotationSheetTestFailure: Error { let message: String }
         let point: CGPoint
         if let object = element(root, id: id), let frame = property(object, "accessibilityFrame") as? NSValue, frame.rectValue.width > 0 {
             point = window.convertPoint(fromScreen: CGPoint(x: frame.rectValue.midX, y: frame.rectValue.midY))
+        } else if id == "image-annotation-undo" || id == "image-annotation-redo" {
+            func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+            guard let field = fields(root).first(where: { $0.placeholderString == "Region title" }) else { throw AnnotationSheetTestFailure(message: "Missing annotation toolbar") }
+            let frame = field.convert(field.bounds, to: nil)
+            point = CGPoint(x: frame.maxX + (id.hasSuffix("undo") ? 36 : 98), y: frame.midY)
+        } else if id == "image-annotation-next" || id == "image-annotation-previous" {
+            let x = id == "image-annotation-next" ? root.bounds.width - 75 : 85.0
+            point = root.convert(CGPoint(x: x, y: root.isFlipped ? 70 : root.bounds.height - 70), to: nil)
+        } else if id.hasPrefix("image-vertex-insert-") || id.hasPrefix("image-vertex-delete-") {
+            // Unbundled SwiftUI test hosts may omit their AX button tree. Locate
+            // the action row from its native coordinate field in that case.
+            func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+            guard let index = id.split(separator: "-").last.flatMap({ Int($0) }),
+                  let field = fields(root).first(where: { $0.placeholderString == "Vertex \(index + 1) X" }) else {
+                throw AnnotationSheetTestFailure(message: "Missing vertex action: " + id)
+            }
+            let frame = field.convert(field.bounds, to: nil)
+            point = CGPoint(x: frame.minX + (id.contains("-insert-") ? 15 : 100), y: frame.minY - 17)
         } else {
             // SwiftUI's AX tree can be absent in a headless test host. These
             // Each fixed-size fixture has a known final action row. The audio
@@ -49,6 +67,16 @@ struct AnnotationSheetTestFailure: Error { let message: String }
         editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
         editor.insertText(text, replacementRange: editor.selectedRange())
         window.makeFirstResponder(nil)
+    }
+    static func drag(from: CGPoint, to: CGPoint, window: NSWindow) async throws {
+        NSApplication.shared.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        for step in 0...8 {
+            let location = CGPoint(x: from.x + (to.x-from.x) * Double(step)/8, y: from.y + (to.y-from.y) * Double(step)/8)
+            let type: NSEvent.EventType = step == 0 ? .leftMouseDown : step == 8 ? .leftMouseUp : .leftMouseDragged
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: step, clickCount: 1, pressure: step == 8 ? 0 : 1) else { throw AnnotationSheetTestFailure(message: "Cannot synthesize vertex drag") }
+            NSApplication.shared.sendEvent(event); try await Task.sleep(nanoseconds: 20_000_000)
+        }
     }
     static func textViews(_ view: NSView) -> [NSTextView] { (view as? NSTextView).map { [$0] } ?? view.subviews.flatMap(textViews) }
     static func editTranscript(_ text: String, window: NSWindow) throws {

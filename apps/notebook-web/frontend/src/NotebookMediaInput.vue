@@ -53,15 +53,29 @@ const annotationImage = computed(() => {
   const published = publishedImages.value[publishedIndex.value] || publishedImages.value[0]
   return published?.data ? { name: published.caption || 'Published image', extension: published.mime === 'image/png' ? 'png' : 'jpg', data: published.data } : current.value
 })
+const annotationImages = computed(() => {
+  if(publishedImages.value.length)return publishedImages.value.filter(p=>p.data).map(p=>({name:p.caption||'Published image',extension:p.mime==='image/png'?'png':'jpg',data:p.data!}))
+  if(props.component.kind==='image_carousel'&&props.selectedAsset===undefined)return accepted.value.filter(Boolean)
+  return annotationImage.value?[annotationImage.value]:[]
+})
 let generation=0, disposed=false
 function saveFile() { const item=current.value; if(item)download(new Blob([Uint8Array.from(atob(item.data),c=>c.charCodeAt(0))]),item.name) }
 function reset() { draft.value=null; clear.value=false; error.value=''; if(file.value)file.value.value='' }
 watch(dirty,value=>emit('dirty',value),{immediate:true})
 watch([() => props.runtime.revision, () => JSON.stringify(paths.value), selected, () => props.runtime.readable, () => props.selectedAsset], async () => {
-  const own=++generation; accepted.value=[]; boundAccepted.value=null
-  if(!props.runtime.readable || props.selectedAsset === null)return
+  const own=++generation; boundAccepted.value=null
+  if(!props.runtime.readable || props.selectedAsset === null){accepted.value=[];return}
+  if(!props.component.image_annotator)accepted.value=[]
   if(selected.value >= paths.value.length)selected.value=0
   try {
+    if(props.component.image_annotator&&props.selectedAsset===undefined){
+      const entries=await Promise.all(paths.value.map(async item=>{
+        const blob=await apiBlob(`/api/projects/${encodeURIComponent(props.runtime.projectId)}/notebook/download?revision=${encodeURIComponent(props.runtime.revision)}&path=${encodeURIComponent(item.path)}`)
+        return {...await mediaFile(new File([blob],item.path.split('/').at(-1)!)),name:item.caption||'Accepted media'}
+      }))
+      if(!disposed&&own===generation&&props.runtime.readable)accepted.value=entries
+      return
+    }
     const expected=props.selectedAsset, direct=expected ? paths.value.findIndex(item => item.path.includes('web_'+expected+'.')) : -1
     const candidates=expected ? direct>=0?[direct]:paths.value.map((_,index)=>index) : [selected.value]
     for(const index of candidates) {
@@ -109,7 +123,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;emit('dirty',false)})
     <NotebookAudio v-if="audioAsset && !recording && !annotationOpen" :asset="audioAsset" />
     <template v-else-if="image && current"><img class="media-input-image image-viewer-trigger" :class="{ 'media-figure-shadow': component.shadow }" :style="component.image_max_height ? { maxHeight: component.image_max_height + 'px' } : undefined" :src="'data:image/' + (current.extension === 'png' ? 'png' : 'jpeg') + ';base64,' + current.data" :alt="current.name" @click="openImage"><button @click="openImage">Open image…</button></template>
     <NotebookAudioAnnotator v-if="component.kind === 'audio_annotator'" :component="component" :board-id="boardId" :runtime="runtime" :source-key="paths.map(p => p.path).join()" :disabled="disabled || busy || !!draft || clear" @dirty="annotating=$event" @active="annotationOpen=$event" />
-    <template v-if="image && component.image_annotator"><label v-if="publishedImages.length > 1">Published image to annotate<select v-model.number="publishedIndex" aria-label="Published image to annotate"><option v-for="(item,index) in publishedImages" :key="index" :value="index">{{ index + 1 }} · {{ item.caption }}</option></select></label><p v-if="publishedImages.length" class="source-note">Annotations use the latest completed publication.</p><NotebookImageAnnotator :component="component" :board-id="boardId" :runtime="runtime" :image="annotationImage" :disabled="disabled || busy || recording || !!draft || clear || !!presentation?.active" @dirty="annotating=$event" /></template>
+    <template v-if="image && component.image_annotator"><label v-if="publishedImages.length > 1">Published image to annotate<select v-model.number="publishedIndex" aria-label="Published image to annotate"><option v-for="(item,index) in publishedImages" :key="index" :value="index">{{ index + 1 }} · {{ item.caption }}</option></select></label><p v-if="publishedImages.length" class="source-note">Annotations use the latest completed publication.</p><NotebookImageAnnotator :component="component" :board-id="boardId" :runtime="runtime" :image="annotationImage" :images="annotationImages" :disabled="disabled || busy || recording || !!draft || clear || !!presentation?.active" @dirty="annotating=$event" /></template>
     <NotebookCellDisplay v-if="image && !dirty && runtime.readable && presentation?.rich.images.length" :component="{ ...component, kind: 'image', title: 'Published ' + component.title }" :presentation="presentation" :selected-asset="selectedAsset" />
     <template v-if="component.kind === 'image_carousel'"><label v-if="paths.length>1 && selectedAsset === undefined">Accepted image<select v-model.number="selected" aria-label="Accepted image"><option v-for="(item,index) in paths" :key="index" :value="index">{{ index+1 }} · {{ item.caption }}</option></select></label><label><input v-model="append" type="checkbox" :disabled="!canEdit || busy || recording">Append to collection</label></template>
     <div class="media-input-actions"><button v-if="current && !audio && (!image || component.image_allow_save !== false)" @click="saveFile">Save file…</button><button :disabled="busy || recording || !dirty" @click="reset">Discard</button><button class="primary" :disabled="!canEdit || busy || recording || !dirty || !runtime.canApply" @click="apply">{{ busy ? 'Applying…' : 'Apply media' }}</button></div>

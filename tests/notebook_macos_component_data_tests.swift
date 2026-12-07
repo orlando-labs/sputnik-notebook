@@ -30,6 +30,36 @@ private struct ComponentDataFailure: Error { let message: String }
         let small = fit.actualSize(size, width: 2, height: 2).imageRect(size, width: 2, height: 2)
         try check(small.width == 2 && small.height == 2, "100% also works for tiny images")
         try pixelSnappingTests()
+        typealias Shape = NotebookImageAnnotations.Shape
+        let points: [Shape.Vertex] = [.init(x: 0, y: 0), .init(x: 1200, y: 0), .init(x: 1200, y: 800), .init(x: 600, y: 400), .init(x: 0, y: 800)]
+        let polygon = Shape.polygon(label: "segment", points: points, width: width, height: height)!
+        try check(polygon.x == 0 && polygon.y == 0 && polygon.width == 1200 && polygon.height == 800 && polygon.points == points, "concave segmentation retains boundary vertices and its bounds")
+        try check(Shape.polygonError(points.reversed(), width: width, height: height) == nil, "both polygon winding orders work")
+        for invalid: [Shape.Vertex] in [[], Array(points.prefix(2)), points + [points[0]], Array(repeating: points[0], count: 513), [.init(x: 0, y: 0), .init(x: 1, y: 1), .init(x: 2, y: 2)], [.init(x: 0, y: 0), .init(x: 1200, y: 800), .init(x: 1200, y: 0), .init(x: 0, y: 400)], [.init(x: 0, y: 0), .init(x: 1200, y: 0), .init(x: 600, y: 0), .init(x: 600, y: 800)], [.init(x: 0, y: 0), .init(x: 1201, y: 0), .init(x: 0, y: 800)], [.init(x: 0, y: 0), .init(x: 1.5, y: 0), .init(x: 0, y: 800)]] {
+            try check(Shape.polygonError(invalid, width: width, height: height) != nil, "invalid segmentation geometry rejected")
+        }
+        let decodedPolygon = try JSONDecoder().decode(Shape.self, from: JSONEncoder().encode(polygon))
+        try check(decodedPolygon == polygon, "polygon JSON roundtrip preserves vertices")
+        let editable = Shape.polygon(label: "object", points: [.init(x: 4, y: 4), .init(x: 28, y: 4), .init(x: 28, y: 28), .init(x: 4, y: 28)], width: 32, height: 32)!
+        for scale in [0.25, 1.0, 4.0, 16.0] {
+            let rect = fit.zoomed(to: scale, size: size, width: 32, height: 32).panned(CGSize(width: 60, height: -30), size: size, width: 32, height: 32).imageRect(size, width: 32, height: 32)
+            let start = CGPoint(x: rect.minX + 4 / 32.0 * rect.width, y: rect.minY + 4 / 32.0 * rect.height)
+            try check(NotebookImageAnnotationViewport.vertexIndex(at: CGPoint(x: start.x + 5, y: start.y), points: editable.points!, rect: rect, width: 32, height: 32) == 0, "vertex hit radius stays in screen points through zoom/pan")
+            let position = CGPoint(x: rect.minX + 7.49 / 32.0 * rect.width, y: rect.minY + 8.6 / 32.0 * rect.height)
+            let source = NotebookImageAnnotationViewport.sourcePoint(position, rect: rect, width: 32, height: 32)
+            let moved = editable.movingVertex(0, to: source, width: 32, height: 32)!
+            try check(moved.points![0] == .init(x: 7, y: 9) && moved.id == editable.id && moved.label == editable.label, "vertex drag snaps source coordinates and preserves region identity")
+            try check(Shape.polygonError(moved.points!, width: 32, height: 32) == nil, "snapped vertex remains a valid contour")
+        }
+        let edgeMove = editable.movingVertex(0, to: CGPoint(x: -10, y: 40), width: 32, height: 32)!
+        try check(edgeMove.points![0] == .init(x: 0, y: 32) && edgeMove.x == 0 && edgeMove.height == 28, "drag clamps to inclusive image boundaries and updates bounds")
+        let duplicate = editable.movingVertex(0, to: CGPoint(x: 28, y: 28), width: 32, height: 32)!
+        try check(Shape.polygonError(duplicate.points!, width: 32, height: 32) != nil, "duplicate vertex drops are rejected before committing")
+        var dragHistory = NotebookAnnotationDraft(shapes: [editable])
+        let moved = editable.movingVertex(0, to: CGPoint(x: 7, y: 9), width: 32, height: 32)!
+        dragHistory.replace([moved]); dragHistory.undoEdit()
+        try check(dragHistory.shapes == [editable], "one completed vertex drag is one undo operation")
+        dragHistory.redoEdit(); try check(dragHistory.shapes == [moved], "redo restores the snapped contour")
     }
     static func pixelSnappingTests() throws {
         typealias Shape = NotebookImageAnnotations.Shape
@@ -101,14 +131,158 @@ private struct ComponentDataFailure: Error { let message: String }
         }
         return rectangle
     }
-    @MainActor static func main() async {
+    @MainActor static func polygonInputTests(panel: NotebookFigurePanel, labels: NotebookImageAnnotations) async throws -> NotebookImageAnnotations {
+        var initial = labels
+        var polygon = NotebookImageAnnotations.Shape.polygon(label: "digit segment", points: [.init(x: 0, y: 0), .init(x: 2, y: 0), .init(x: 2, y: 2), .init(x: 0, y: 2)], width: panel.width, height: panel.height)!
+        polygon.classes = labels.shapes[0].classes; polygon.attributes = labels.shapes[0].attributes
+        initial.shapes = [polygon]
+        var applied: NotebookImageAnnotations?
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 680), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.makeKeyAndOrderFront(nil); defer { window.close() }
+        let binding = NotebookImageAnnotationBinding(channel: labels.channel, accepted: initial, disabled: false, apply: { value, done in applied = value; done(true) })
+        window.contentView = NSHostingView(rootView: NotebookImageAnnotatorView(panel: panel, binding: binding).environment(\.locale, Locale(identifier: "en_US_POSIX")))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try AnnotationSheetTestSupport.edit("Vertex 1 X", text: "0.5", window: window)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(applied == nil, "fractional polygon vertex blocks Apply")
+        try AnnotationSheetTestSupport.edit("Vertex 1 X", text: "0", window: window)
+        try AnnotationSheetTestSupport.edit("Vertex 1 Y", text: "1", window: window)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try AnnotationSheetTestSupport.click("image-vertex-insert-0", window: window)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        func vertexFields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(vertexFields) }
+        try check(vertexFields(window.contentView!).contains { $0.placeholderString == "Vertex 5 X" }, "native insert button adds a vertex")
+        try AnnotationSheetTestSupport.click("image-vertex-delete-1", window: window)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try check(!vertexFields(window.contentView!).contains { $0.placeholderString == "Vertex 5 X" }, "native delete button removes the inserted vertex")
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        guard let value = applied, let shape = value.shapes.first else { throw ComponentDataFailure(message: "native polygon was not applied") }
+        try check(shape.kind == "polygon" && shape.points?.count == 4 && shape.points?[0].y == 1 && shape.width == 2 && shape.height == 2, "native polygon vertex edits, insertion and deletion update Apply")
+        var result = labels; result.shapes.append(shape); return result
+    }
+    @MainActor static func vertexDragTests() async throws {
+        let pixels = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for y in 0..<32 { for x in 0..<32 {
+            let offset = y * pixels.bytesPerRow + x * 4
+            pixels.bitmapData![offset] = 255; pixels.bitmapData![offset+1] = 0
+            pixels.bitmapData![offset+2] = 255; pixels.bitmapData![offset+3] = 255
+        } }
+        let data = pixels.representation(using: .png, properties: [:])!
+        let panel = NotebookFigurePanel(mime: "image/png", caption: "Pixel grid vertex drag", width: 32, height: 32, data: data)
+        let polygon = NotebookImageAnnotations.Shape.polygon(label: "object", points: [.init(x: 4, y: 4), .init(x: 28, y: 4), .init(x: 28, y: 28), .init(x: 4, y: 28)], width: 32, height: 32)!
+        let labels = NotebookImageAnnotations(asset: notebookAssetID(data), channel: "frame", width: 32, height: 32, shapes: [polygon])
+        var applied: NotebookImageAnnotations?
+        let binding = NotebookImageAnnotationBinding(channel: "frame", accepted: labels, disabled: false, apply: { value, done in applied = value; done(true) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 680), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.center(); window.makeKeyAndOrderFront(nil); defer { window.close() }
+        window.contentView = NSHostingView(rootView: NotebookImageAnnotatorView(panel: panel, binding: binding).environment(\.locale, Locale(identifier: "en_US_POSIX")))
+        try await Task.sleep(nanoseconds: 250_000_000)
+        guard let root = window.contentView, let capture = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { throw ComponentDataFailure(message: "Cannot render native annotation canvas") }
+        root.layoutSubtreeIfNeeded(); root.cacheDisplay(in: root.bounds, to: capture)
+        // SwiftUI's canvas may not have an AX node in an unbundled host. Locate
+        // the fixture's magenta image in its actual rendered pixels instead.
+        var left = capture.pixelsWide, top = capture.pixelsHigh, right = 0, bottom = 0
+        for y in stride(from: 0, to: capture.pixelsHigh, by: 4) { for x in stride(from: 0, to: capture.pixelsWide, by: 4) {
+            if let color = capture.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), color.redComponent > 0.8, color.blueComponent > 0.8, color.greenComponent < 0.6 {
+                left = min(left,x); right = max(right,x); top = min(top,y); bottom = max(bottom,y)
+            }
+        } }
+        try check(left < right && top < bottom, "native fixture image is visible")
+        let sx = root.bounds.width/Double(capture.pixelsWide), sy = root.bounds.height/Double(capture.pixelsHigh)
+        func point(_ x: Double, _ y: Double) -> CGPoint {
+            let px = (Double(left) + x/32*Double(right-left)) * sx, py = (Double(top) + y/32*Double(bottom-top)) * sy
+            return root.convert(CGPoint(x: px, y: root.isFlipped ? py : root.bounds.height-py), to: nil)
+        }
+        func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+        func vertexVisible(_ number: Int) -> Bool {
+            let coordinates = fields(root).filter { $0.placeholderString == "Vertex \(number) X" || $0.placeholderString == "Vertex \(number) Y" }
+            return coordinates.count == 2 && coordinates.allSatisfy { field in
+                let frame = field.convert(field.bounds, to: root)
+                return !field.visibleRect.isEmpty && root.bounds.contains(frame)
+            }
+        }
+        try check(!vertexVisible(4), "the last vertex starts outside the coordinate inspector viewport")
+        try await AnnotationSheetTestSupport.drag(from: point(4,28), to: point(4,28), window: window)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        try check(vertexVisible(4), "clicking the last vertex reveals both of its coordinate fields")
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(applied?.shapes[0].points == polygon.points, "a marker click does not move the polygon")
+        if let output = option("--output"), let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output).appendingPathComponent("vertex-focus.png"))
+        }
+        try await AnnotationSheetTestSupport.drag(from: point(4,4), to: point(7.25,8.75), window: window)
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(applied?.shapes.count == 1 && applied?.shapes[0].points?[0] == .init(x: 7, y: 9), "native mouse drag snaps the selected vertex without adding a shape: \(String(describing: applied?.shapes))")
+        try AnnotationSheetTestSupport.click("image-annotation-undo", window: window)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(applied?.shapes[0].points?[0] == .init(x: 4, y: 4), "one native Undo restores the whole vertex drag")
+        try AnnotationSheetTestSupport.click("image-annotation-redo", window: window)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try await AnnotationSheetTestSupport.drag(from: point(7,9), to: point(28,28), window: window)
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(applied?.shapes[0].points?[0] == .init(x: 7, y: 9), "invalid native drop retains the last valid polygon")
+        if let output = option("--output"), let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output).appendingPathComponent("vertex-drag.png"))
+        }
+    }
+    @MainActor static func sampleNavigationTests(panels: [NotebookFigurePanel], labels: NotebookImageAnnotations) async throws {
+        var a = labels, b = labels
+        a = .init(asset: notebookAssetID(panels[0].data), channel: labels.channel, width: panels[0].width, height: panels[0].height, shapes: [labels.shapes[0]], classes: labels.classes)
+        b = .init(asset: notebookAssetID(panels[1].data), channel: labels.channel, width: panels[1].width, height: panels[1].height, shapes: [labels.shapes[0]], classes: labels.classes)
+        b.frames = [a]
+        var submitted: [NotebookImageAnnotations] = [], reject = false
+        let binding = NotebookImageAnnotationBinding(channel: labels.channel, accepted: b, disabled: false, apply: { value, done in submitted.append(value); done(!reject) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 680), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.makeKeyAndOrderFront(nil); defer { window.close() }
+        window.contentView = NSHostingView(rootView: NotebookImageAnnotatorView(panels: panels, index: 0, binding: binding).environment(\.locale, Locale(identifier: "en_US_POSIX")))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try AnnotationSheetTestSupport.edit("X1", text: "0.5", window: window)
+        try AnnotationSheetTestSupport.click("image-annotation-next", window: window)
+        try check(submitted.isEmpty, "invalid coordinates block sample switching")
+        try AnnotationSheetTestSupport.edit("X1", text: "0", window: window)
+        if let content = window.contentView, let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.layoutSubtreeIfNeeded(); content.cacheDisplay(in: content.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "/private/tmp/sputnik-sample-navigation.png"))
+        }
+        try AnnotationSheetTestSupport.click("image-annotation-next", window: window)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try check(submitted.count == 1 && submitted[0].asset == a.asset && submitted[0].shapes[0].x == 0, "Next saves A before changing samples: \(submitted.map { ($0.asset, $0.shapes[0].x) })")
+        try AnnotationSheetTestSupport.edit("Y1", text: "0", window: window)
+        try AnnotationSheetTestSupport.click("image-annotation-previous", window: window)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try check(submitted.count == 2 && submitted[1].asset == b.asset && submitted[1].shapes[0].y == 0, "Previous saves B independently")
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(submitted.last?.asset == a.asset && submitted.last?.shapes[0].x == 0, "returning to A restores its edited geometry")
+        try AnnotationSheetTestSupport.click("image-annotation-next", window: window)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try AnnotationSheetTestSupport.edit("X1", text: "0", window: window)
+        reject = true
+        try AnnotationSheetTestSupport.click("image-annotation-previous", window: window)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        reject = false
+        try AnnotationSheetTestSupport.click("image-annotations-apply", window: window)
+        try check(submitted.last?.asset == b.asset && submitted.last?.shapes[0].x == 0, "failed save cancels navigation and retains B's draft")
+    }
+    @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.accessory)
+        Task { @MainActor in await runTests(); exit(0) }
+        NSApplication.shared.run()
+    }
+    @MainActor static func runTests() async {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("component-data-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let project = root.appendingPathComponent("Selection.sputnikbook")
         let model = NotebookModel(workerExecutable: option("--worker"), remoteStorage: root.appendingPathComponent("settings"))
         do {
             try viewportTests()
+            fputs("Native geometry passed: pixel transforms and segmentation validation\n", stderr)
+            if let output = option("--output") { try FileManager.default.createDirectory(at: URL(fileURLWithPath: output), withIntermediateDirectories: true) }
+            try await vertexDragTests()
+            fputs("Native vertex dragging, snapping, Undo/Redo and invalid drop passed\n", stderr)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: URL(fileURLWithPath: "tools/notebook-macos/Samples/Selection and Labels.sputnikbook"), to: project)
             let manifest = project.appendingPathComponent("project.json")
@@ -140,6 +314,7 @@ private struct ComponentDataFailure: Error { let message: String }
             board.components[board.components.firstIndex { $0.id == imageComponent.id }!] = imageComponent
             let saved = await withCheckedContinuation { c in model.saveBoard(board) { c.resume(returning: $0) } }
             try check(saved, model.error ?? "designer image schema save")
+            fputs("Native designer schema saved\n", stderr)
             board = model.snapshot!.boards![0]; imageComponent = board.components.first { $0.kind == "image_carousel" }!
             try check(imageComponent.annotation_classes == schema.map { var item = $0; item.title = "Configured class"; item.attributes[0].title = "Configured attribute"; return item }, "image designer schema roundtrip")
             let shape = NotebookImageAnnotations.Shape(id: "box", kind: "rect", label: "digit", x: 0, y: 0, width: 1, height: 1, classes: ["digit"], attributes: ["digit": ["confidence": .number(0.75)]])
@@ -147,6 +322,11 @@ private struct ComponentDataFailure: Error { let message: String }
             let image = filtered.images[0]
             var labels = NotebookImageAnnotations(asset: notebookAssetID(image.data), channel: "frames", width: image.width, height: image.height, shapes: draft.shapes, classes: imageComponent.annotationClasses)
             labels = try await coordinateInputTests(panel: image, labels: labels)
+            fputs("Native bbox and point inputs passed\n", stderr)
+            labels = try await polygonInputTests(panel: image, labels: labels)
+            fputs("Native polygon inputs passed\n", stderr)
+            try await sampleNavigationTests(panels: images.images, labels: labels)
+            fputs("Native per-sample switching, autosave and failure retention passed\n", stderr)
             let applied = await withCheckedContinuation { c in model.editComponentData(labels, kind: "annotations", board: board, component: imageComponent) { c.resume(returning: $0) } }
             try check(applied, model.error ?? "annotation Apply")
             try check(model.acceptedComponentData(NotebookImageAnnotations.self, kind: "annotations", channel: imageComponent.annotation_id ?? imageComponent.id + "_labels")?.shapes == labels.shapes, "typed image corners survive backend persistence")

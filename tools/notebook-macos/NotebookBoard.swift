@@ -47,7 +47,7 @@ struct NotebookComponentTool: Identifiable {
         Self(id: "task_monitor", title: "Task Monitor", symbol: "point.3.connected.trianglepath.dotted", detail: "Children · State · Errors"),
         Self(id: "run_history", title: "Run History", symbol: "clock.arrow.circlepath", detail: "Snapshots · Pin · Restore"),
         Self(id: "experiment_compare", title: "Experiment Compare", symbol: "tablecells.badge.ellipsis", detail: "Parameters · Metrics · Delta"),
-        Self(id: "image_annotator", title: "Image Annotator", symbol: "photo.badge.checkmark", detail: "Points · Rectangles · Classes"),
+        Self(id: "image_annotator", title: "Image Annotator", symbol: "photo.badge.checkmark", detail: "Points · Rectangles · Polygons · Classes"),
         Self(id: "audio_annotator", title: "Audio Annotator", symbol: "waveform.and.magnifyingglass", detail: "Segments · Classes · Transcript · Spectrum"),
         Self(id: "audio", title: "Audio Player", symbol: "speaker.wave.2", detail: "Play · Waveform · Export"),
         Self(id: "progress", title: "Progress", symbol: "chart.bar.fill", detail: "Cell progress channel"),

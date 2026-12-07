@@ -924,6 +924,7 @@ static std::string accept_media_input(char **argv, const std::string &publicatio
     return relative;
   };
   if (operation == "annotations") {
+    std::vector<std::string> annotation_assets;
     const bool audio = component->kind == "audio_annotator";
     const bool selection = component->kind == "table" && !project_component_data_channel(*component, "selection").empty();
     if (!audio && !selection && ((component->kind != "image" && component->kind != "image_carousel") || !project_image_option(*component, "image_annotator")))
@@ -948,15 +949,27 @@ static std::string accept_media_input(char **argv, const std::string &publicatio
         const auto matches = [&](const auto &image) { return image.width == labels.width && image.height == labels.height && sputnik::runtime::notebook_asset_id(image.bytes) == labels.identity; };
         const auto inputs = load_project_image_inputs(document, project.directory, board->sheet);
         const auto found = inputs->find(labels.channel);
-        if (found != inputs->end()) current = std::any_of(found->second.images.begin(), found->second.images.end(), matches);
+        if (found != inputs->end()) {
+          current = std::any_of(found->second.images.begin(), found->second.images.end(), matches);
+          for (const auto &image : found->second.images) annotation_assets.push_back(sputnik::runtime::notebook_asset_id(image.bytes));
+        }
         for (auto cell = publication.cells.rbegin(); cell != publication.cells.rend(); ++cell) {
           const auto series = std::find_if(cell->images.begin(), cell->images.end(), [&](const auto &s) { return s.id == labels.channel; });
-          if (series != cell->images.end()) { current = cell->ok && !cell->dirty && std::any_of(series->images.begin(), series->images.end(), matches); break; }
+          if (series != cell->images.end()) {
+            current = cell->ok && !cell->dirty && std::any_of(series->images.begin(), series->images.end(), matches);
+            annotation_assets.clear();
+            for (const auto &image : series->images) annotation_assets.push_back(sputnik::runtime::notebook_asset_id(image.bytes));
+            break;
+          }
         }
       }
       if (!current) throw ProtocolError("annotation source changed; reopen the current snapshot");
     }
-    component->extra[kind] = bytes;
+    if (kind == "annotations") {
+      const auto old = component->extra.find(kind);
+      const auto previous = old == component->extra.end() ? std::string("null") : retain_project_image_annotations(old->second, annotation_assets);
+      component->extra[kind] = merge_project_image_annotations(previous, bytes);
+    } else component->extra[kind] = bytes;
   } else if (project_owns_audio_input(*component)) {
     if (operation == "append") throw ProtocolError("audio input replaces one track");
     std::string path;
@@ -982,8 +995,7 @@ static std::string accept_media_input(char **argv, const std::string &publicatio
     component->extra["image_items"] = serialize_project_image_assets(assets);
     component->extra["image_revision"] = json(sputnik::runtime::notebook_asset_id(serialize_project_image_assets(assets)));
     component->extra["image_selection"] = "0";
-    // Existing labels remain available for repair; the shared reader rejects
-    // their old asset identity instead of silently retargeting them.
+    // Keep unavailable labels for repair until a current sample is accepted.
   } else if (component->kind == "file_input") {
     if (operation == "append") throw ProtocolError("file input replaces one file");
     auto definition = std::find_if(document.inputs.begin(), document.inputs.end(), [&](const auto &d) { return d.id == component->input && d.type == "string"; });

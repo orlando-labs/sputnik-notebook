@@ -157,7 +157,7 @@ const environmentErrorTarget = computed(() => {
   return null
 })
 const inputs = reactive(useInputRuntime(props.accountId, () => props.project, document, revision, activeSheet, computed(() => execution.registry?.input_version || ''), () => execution.refresh(), !!props.guest))
-const media = reactive(useMediaInputs(props.accountId, props.project.id, () => revision.value, () => inputState()?.version || '', async () => { accept(await api<NotebookResponse>(endpoint())); await inputs.refresh(); await execution.refresh(); await checkpoint() }, !!props.guest))
+const media = reactive(useMediaInputs(props.accountId, props.project.id, () => revision.value, () => inputState()?.version || '', async operation => { accept(await api<NotebookResponse>(endpoint()), operation === 'annotations'); await inputs.refresh(); await execution.refresh(); await checkpoint() }, !!props.guest))
 const designer = ref<InstanceType<typeof NotebookInputDesigner>>()
 const boardDesigner = ref<InstanceType<typeof NotebookBoardDesigner>>()
 const searchOpen = ref(false), searchToken = ref(0), searchInitialScope = ref('notebook'), searchInitialReplace = ref(false)
@@ -430,8 +430,8 @@ async function viewRun(run: RunSummary) {
 }
 watch(navigationDirty, value => emit('dirty', value), { immediate: true })
 
-function accept(result: NotebookResponse) {
-  inputs.resetDrafts(); mediaDrafts.value = {}; inputEpoch.value++; parameterPage.value = 0
+function accept(result: NotebookResponse, preserveAnnotationEditor = false) {
+  inputs.resetDrafts(); mediaDrafts.value = {}; if (!preserveAnnotationEditor) inputEpoch.value++; parameterPage.value = 0
   sources.reset()
   if (!result.notebook) {
     document.value = null
