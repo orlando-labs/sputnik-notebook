@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-image=docker.orlando-labs.com/sputnik-remote-core:20261120-1.1.0
+image=docker.orlando-labs.com/sputnik-remote-core:20261207-1.1.4
 name=sputnik-remote-core
 backend=cpu
 state= packages= cache=

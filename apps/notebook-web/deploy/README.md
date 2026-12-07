@@ -7,7 +7,7 @@ helper are test tools and must not be launched as the production service.
 
 Build the current SDK and Core/worker, then frontend assets and the actual entry:
 
-The current SDK is Sputnik 1.1.3. A legacy lock without sputnik_version must be
+The current SDK is Sputnik 1.1.4. A legacy lock without sputnik_version must be
 explicitly migrated before building: run sputnik pkg lock backend/main.s from
 apps/notebook-web and sputnik pkg lock sputnik.build.json from tools/notebook-remote,
 using the sibling build/sputnik binary. Keep the recorded language version and
