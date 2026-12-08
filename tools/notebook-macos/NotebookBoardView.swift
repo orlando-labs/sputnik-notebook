@@ -68,15 +68,17 @@ struct NotebookBoardView: View {
             } else {
                 GeometryReader { geometry in
                     ScrollViewReader { proxy in
-                    ScrollView([.horizontal, .vertical]) {
-                        boardContent(tab: controller)
-                        .frame(width: max(720, geometry.size.width - 48), alignment: .leading).padding(24)
-                        .frame(minHeight: geometry.size.height, alignment: .topLeading)
-                    }
-                    .onAppear { revealSearch(proxy) }
-                    .onChange(of: model.searchNavigation) { revealSearch(proxy) }
+                        ScrollView([.horizontal, .vertical]) {
+                            boardContent(tab: controller)
+                                .frame(width: max(720, geometry.size.width - 48), alignment: .leading).padding(24)
+                                .frame(minHeight: geometry.size.height, alignment: .topLeading)
+                        }
+                        .onAppear { revealSearch(proxy) }
+                        .onChange(of: model.searchNavigation) { revealSearch(proxy) }
                     }
                 }
+                // Bound nested native scroll views to the board viewport below the header.
+                .clipped()
             }
         }.background(NotebookPalette.canvas).accessibilityIdentifier("notebook-board")
             .onAppear {
